@@ -25,6 +25,25 @@ namespace
     const float MIN_DEBRIS_MASS = 0.2f;   // kg: a thin sliver still gets a sensible mass
     const int   DISC_SEGMENTS = 24;       // F4 debug circle
     const float LAND_SLOP = 0.01f;        // m: a falling piece this close to the ground has landed
+    // Restore (BeginRestore): the lost part is revealed between the cut face and a front moving outward. Its own cap lies
+    // on the face, right on the stump's cap: the reveal starts this far out so the two never fight for the same pixels.
+    const float REVEAL_BACK_EPS  = 0.003f;  // m
+    const float REVEAL_FRONT_PAD = 0.01f;   // m past the farthest point, so the very tip is surely shown at the end
+    float SmoothStep01(float x) { x = fminf(fmaxf(x, 0.0f), 1.0f); return x * x * (3.0f - 2.0f * x); }   // slow start and end = it "fills in"
+
+    // Volume of a closed mesh (m^3): the signed volumes of the tetrahedra (origin, a, b, c) add up to the enclosed volume
+    // (divergence theorem). The cut pieces are capped = closed. abs(): the winding of a model part may be either way.
+    // Search: "mesh volume signed tetrahedra".
+    float MeshVolume(const MeshSlicer::Mesh& m)
+    {
+        float v = 0.0f;
+        for (size_t t = 0; t + 2 < m.indices.size(); t += 3)
+        {
+            const XMVECTOR a = XMLoadFloat3(&m.verts[m.indices[t]].pos), b = XMLoadFloat3(&m.verts[m.indices[t + 1]].pos), c = XMLoadFloat3(&m.verts[m.indices[t + 2]].pos);
+            v += XMVectorGetX(XMVector3Dot(a, XMVector3Cross(b, c)));
+        }
+        return fabsf(v) / 6.0f;
+    }
 
     // A closed box: 6 faces x 2 triangles, wound so cross(b - a, c - a) points outward
     // (the D3D front face). Each face has its own 4 vertices (sharp edges).
@@ -175,6 +194,7 @@ CutTarget::StrikeResult CutTarget::Judge(const Aim& aim, float power, float need
         {
             r.hit = true;
             if (m_defs[piece.part].core) r.coreHit = true;
+            if (m_defs[piece.part].kind == PartKind::Steel) r.steel = true;
         }
     });
     if (!r.hit) return r;
@@ -231,6 +251,7 @@ CutTarget::StrikeResult CutTarget::Judge(const Aim& aim, float power, float need
         thick[i] = h ? tFar - tNear : 0.0f;
         if (i > 0) area += 0.5f * (thick[i - 1] + thick[i]);
     }
+    r.area = area;
     const float spend = area * r.depth;
     float opened = 0.0f;
     r.reach = 1.0f;
@@ -336,7 +357,9 @@ CutTarget::StrikeResult CutTarget::Strike(const Aim& aim, float power, float nee
     // cut in two: the falling half hangs a moment before it slides off (the "beat")
     if (m_wound.open) ReleaseWound();
     else if (!Cut(aim.point, aim.normal, aim.swingDir, pushScale, holdSevered)) r.cut = false;
-    if (r.cut && r.coreHit) m_severed = true;   // through the torso: the dummy is cut in two
+    // "cut in two" (2026-11-25 user, one rule): the cut takes off at least severShare of the dummy's body (by volume),
+    // whatever the angle -- a vertical split (half) counts, the head alone or a chip off the arm does not.
+    if (r.cut) { r.share = m_lastCutShare; r.severed = (m_lastCutShare >= m_tuning.severShare); if (r.severed) m_severed = true; }
     return r;
 }
 
@@ -374,6 +397,51 @@ void CutTarget::Build(const PartDef* defs, int count, const std::vector<MeshSlic
         Upload(p);
         m_standing.push_back(p);
     }
+    // the dummy's body volume (straw and sack): "cut in two" = a cut takes off at least severShare of it
+    m_bodyVolume = 0.0f;
+    for (const Piece& p : m_standing) if (m_defs[p.part].kind == PartKind::Body) m_bodyVolume += MeshVolume(p.mesh);
+    m_intact = m_standing;   // kept for a restore (the GPU buffers are shared, not copied)
+    m_regrow.clear();
+    m_restore = RestorePhase::None;
+}
+
+void CutTarget::ResetIntact()
+{
+    m_standing = m_intact;
+    m_debris.clear();
+    m_regrow.clear();
+    m_wound = Wound{};
+    m_gathered = 0.0f;
+    m_severed = false;
+    m_lastCutShare = 0.0f;
+    m_landedNow = false;
+    m_restore = RestorePhase::None;
+}
+
+void CutTarget::BeginRestore(float fadeSec, float growSec)
+{
+    if (m_debris.empty() || m_regrow.empty()) { ResetIntact(); return; }   // nothing came off: whole at once
+    m_restore = RestorePhase::Fade;
+    m_restoreT = 0.0f;
+    m_restoreFadeSec = fmaxf(fadeSec, 0.0f);
+    m_restoreGrowSec = fmaxf(growSec, 0.0f);
+}
+
+float CutTarget::GrowFront() const
+{
+    const float g = (m_restoreGrowSec > 0.0f) ? SmoothStep01(m_restoreT / m_restoreGrowSec) : 1.0f;
+    return REVEAL_BACK_EPS + (m_regrowExtent + REVEAL_FRONT_PAD - REVEAL_BACK_EPS) * g;
+}
+
+bool CutTarget::Growing(XMFLOAT3& frontW, XMFLOAT3& outW) const
+{
+    if (m_restore != RestorePhase::Grow) return false;
+    const float f = GrowFront();
+    const XMMATRIX w = World();
+    const XMFLOAT3 c(m_regrowCapC.x + m_cutOut.x * f, m_regrowCapC.y + m_cutOut.y * f, m_regrowCapC.z + m_cutOut.z * f);
+    XMStoreFloat3(&frontW, XMVector3TransformCoord(XMLoadFloat3(&c), w));
+    XMStoreFloat3(&outW, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&m_cutOut), w)));
+    return true;
 }
 
 void CutTarget::SetPlacement(const XMFLOAT3& foot, float yaw)
@@ -466,7 +534,26 @@ bool CutTarget::Cut(const XMFLOAT3& pointW, const XMFLOAT3& normalW, const XMFLO
         }
     }
     if (!anyCut) return false;
+    // how much of the dummy's body (straw and sack: not the post, not the armor) this cut takes off = the falling side
+    float fallBody = 0.0f;
+    for (const Piece& f : falling) if (m_defs[f.part].kind == PartKind::Body) fallBody += MeshVolume(f.mesh);
+    m_lastCutShare = (m_bodyVolume > 0.0f) ? fallBody / m_bodyVolume : 0.0f;
     m_standing = standing;
+    // for a restore: what came off, as it was, and the face it grows back from
+    m_regrow   = falling;
+    m_cutPoint = p;
+    m_cutOut   = standFront ? XMFLOAT3(-n.x, -n.y, -n.z) : n;
+    m_regrowExtent = 0.0f;
+    XMFLOAT3 capSum(0, 0, 0);
+    int capCount = 0;
+    for (const Piece& f : falling)
+        for (const MeshSlicer::Vertex& v : f.mesh.verts)
+        {
+            const XMFLOAT3 rel(v.pos.x - p.x, v.pos.y - p.y, v.pos.z - p.z);
+            m_regrowExtent = fmaxf(m_regrowExtent, Dot(rel, m_cutOut));   // the farthest point out of the face
+            if (fabsf(PlaneDist(v.pos, p, n)) < CAP_EPS) { capSum.x += v.pos.x; capSum.y += v.pos.y; capSum.z += v.pos.z; ++capCount; }
+        }
+    m_regrowCapC = (capCount > 0) ? XMFLOAT3(capSum.x / capCount, capSum.y / capCount, capSum.z / capCount) : p;
 
     // earlier fallen pieces lose the old cut face they were resting on (the stump changed)
     for (Debris& d : m_debris)
@@ -563,6 +650,24 @@ bool CutTarget::Cut(const XMFLOAT3& pointW, const XMFLOAT3& normalW, const XMFLO
 
 void CutTarget::Update(float dt)
 {
+    // the restore: fade the fallen pieces -> grow the lost part back -> whole
+    if (m_restore == RestorePhase::Fade)
+    {
+        m_restoreT += dt;
+        if (m_restoreT >= m_restoreFadeSec)
+        {
+            m_debris.clear();       // gone (the wound's hanging side too: it is the last piece)
+            m_wound = Wound{};
+            m_restore = RestorePhase::Grow;
+            m_restoreT = 0.0f;
+        }
+    }
+    else if (m_restore == RestorePhase::Grow)
+    {
+        m_restoreT += dt;
+        if (m_restoreT >= m_restoreGrowSec) ResetIntact();   // grown back = the pieces as built (the same shape)
+    }
+
     // the sway: semi-implicit Euler (velocity first, then position with the new velocity) = stable for a spring
     const float ax = (-m_tuning.sway.stiffness * m_tilt.x - m_tuning.sway.damping * m_tiltVel.x) / m_tuning.sway.inertia;
     const float az = (-m_tuning.sway.stiffness * m_tilt.z - m_tuning.sway.damping * m_tiltVel.z) / m_tuning.sway.inertia;
@@ -580,6 +685,9 @@ void CutTarget::Update(float dt)
     if (m_wound.open)
     {
         m_wound.speed += (WOUND_STIFFNESS * (m_wound.target - m_wound.depth) - WOUND_DAMPING * m_wound.speed) * dt;
+        // A cut never closes again (2026-11-25 F5: the spring swung the gap open past the target and then back,
+        // so the wound looked like it healed). It opens with one overshoot and stays at the widest.
+        if (m_wound.speed < 0.0f) m_wound.speed = 0.0f;
         m_wound.depth += m_wound.speed * dt;
     }
 
@@ -613,19 +721,38 @@ bool CutTarget::TakeLanded(XMFLOAT3& at)
 void CutTarget::Draw(CameraBase* camera, float highlight)
 {
     if (!camera) return;
-    auto drawPiece = [&](const Piece& p, FXMMATRIX world)
+    auto drawPiece = [&](const Piece& p, FXMMATRIX world, float fadeOut)
     {
         if (!p.gpu) return;
         const PartDef& def = m_defs[p.part];
         std::shared_ptr<Texture> tex = TextureCache::Get(def.texture);
-        LitRender::DrawMesh(p.gpu.get(), tex.get(), world, camera, PropMaterials::Find(def.materialKey), highlight);
+        LitRender::DrawMesh(p.gpu.get(), tex.get(), world, camera, PropMaterials::Find(def.materialKey), highlight, fadeOut);
     };
     const XMMATRIX world = World();
-    for (const Piece& p : m_standing) drawPiece(p, world);
+    for (const Piece& p : m_standing) drawPiece(p, world, 0.0f);
+    // the fallen pieces; while a restore fades them, more of their pixels drop out each frame
+    const float fade = (m_restore == RestorePhase::Fade && m_restoreFadeSec > 0.0f) ? fminf(m_restoreT / m_restoreFadeSec, 1.0f) : 0.0f;
     for (const Debris& d : m_debris)
     {
         const XMMATRIX w = DebrisWorld(d);
-        for (const Piece& p : d.pieces) drawPiece(p, w);
+        for (const Piece& p : d.pieces) drawPiece(p, w, fade);
+    }
+    // the lost part growing back out of the cut face: drawn where it really is, only between the face and the front
+    // (the front moves out; what shows of its inside are the back faces, the engine draws both sides)
+    if (m_restore == RestorePhase::Grow)
+    {
+        XMFLOAT3 nW, pW;
+        XMStoreFloat3(&nW, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&m_cutOut), world)));
+        XMStoreFloat3(&pW, XMVector3TransformCoord(XMLoadFloat3(&m_cutPoint), world));
+        const float face = Dot(nW, pW);   // the cut face, as a distance along nW (world)
+        const RevealSlab slab{ nW, face + GrowFront(), face + REVEAL_BACK_EPS };
+        for (const Piece& p : m_regrow)
+        {
+            if (!p.gpu) continue;
+            const PartDef& def = m_defs[p.part];
+            std::shared_ptr<Texture> tex = TextureCache::Get(def.texture);
+            LitRender::DrawMesh(p.gpu.get(), tex.get(), world, camera, PropMaterials::Find(def.materialKey), highlight, 0.0f, &slab);
+        }
     }
 }
 

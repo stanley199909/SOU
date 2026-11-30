@@ -1045,7 +1045,7 @@ XMMATRIX SceneForge::HammerHipWorld(Model* hammer)
 	const XMFLOAT3 r(f.z, 0.0f, -f.x);	// 右(前方を右へ90度)
 	const XMFLOAT3 body = BodyPosition();	// 火钳の左腰と同じ体の位置(工位では工位カメラの真下)
 	const XMFLOAT3 belt(body.x + r.x * m_hammerHipOff[0] + f.x * m_hammerHipOff[2],
-	                    m_walkFloorY + m_hammerHipOff[1],
+	                    body.y + m_hammerHipOff[1],	// 足元から(火钳の腰と同じ)
 	                    body.z + r.z * m_hammerHipOff[0] + f.z * m_hammerHipOff[2]);
 
 	// モデル(基準行列+大きさ適用後)の「頭 → 中心」= 柄の向き。これを真下へ向ける最短回転。

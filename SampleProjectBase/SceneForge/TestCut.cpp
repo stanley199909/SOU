@@ -101,9 +101,6 @@ namespace
     const XMFLOAT2 WAIST_HALF(0.20f, 0.14f);
     const XMFLOAT2 TORSO_HALF(0.23f, 0.17f);
     const float HEAD_HALF_W = 0.13f;
-    // 6a (2026-11-22): every slash that reaches a dummy cuts through what it crosses -- for now as if every
-    //   sword were S. Step 6c gives each slash a cutting budget from the grade (what it can pass through).
-    const float INTERIM_CUT_POWER = 1.0f;
 
     using Kind = CutTarget::PartKind;
     // Box spanning y0..y1 (with the gap at the bottom).
@@ -129,8 +126,19 @@ namespace
     //     (a ritual) and the world slows down; aim with the crosshair and turn the edge's angle; let go = the cut. ---
     const float RITUAL_RAISE_SEC   = 1.0f;    // the slow raise while holding Use
     const float CUT_ANGLE_SPEED    = XMConvertToRadians(150.0f);   // rad/s the edge's angle turns at full A/D / left stick
+    const float CUT_SIDESTEP_MAX   = 0.3f;    // m: how far Q/E (LB/RB) can shift the body sideways while focusing (optional)
+    const float CUT_SIDESTEP_SPEED = 0.9f;    // m/s: how fast it shifts
+    const float CUT_SIDE_RETURN_LAMBDA = 4.0f;// 1/s: back to the middle after the cut (frame-rate independent damping)
     const float FINISH_SLAM_FROM   = 2.0f;    // the "両断 N/4" banner at the end: slams in from this scale ...
     const float FINISH_SLAM_SHAKE  = 0.6f;    // ... and shakes the camera this much as it lands
+    const float CUT_PRACTICE_RESET_SEC = 3.0f; // tutorial: after a cut, a new row of dummies stands this many seconds later
+    // the free cutting after the result (2026-11-30 user): after a cut the pieces lie a moment, fade away, and the lost
+    // part grows back out of the cut face (CutTarget::BeginRestore)
+    const float FREE_CUT_RESTORE_DELAY_SEC = 1.5f;  // the cut is done (blade back) -> the restore starts (the pieces have landed)
+    const float FREE_CUT_FADE_SEC          = 0.8f;  // the fallen pieces fade out (screen-door)
+    const float FREE_CUT_GROW_SEC          = 1.0f;  // then the lost part grows back
+    const float FREE_CUT_STRAW_INTERVAL    = 0.08f; // s between puffs of straw at the growing front
+    const int   FREE_CUT_STRAW_COUNT       = 3;     // straws per puff (a light dusting, not a burst)
     // the cut line shown while focusing (through the crosshair, along the edge's angle): screen ratios
     const float CUT_LINE_HALF_RATIO = 0.30f;  // half its length (screen height)
     const float CUT_LINE_W_RATIO    = 0.0022f;// its width
@@ -232,33 +240,32 @@ namespace
     const float RUMBLE_CUT_SEC = 0.45f, RUMBLE_STUCK_SEC = 0.40f, RUMBLE_SEVER_SEC = 0.70f;
     const unsigned int VOICE_COL = IM_COL32(255, 200, 90, 255);   // the smith's mutter (same color as the other lines)
 
-    // --- cut in two: the payoff, by how many strokes it took (data; the first row that fits) ---
-    struct SeverTier
-    {
-        int   maxStrokes;     // this row applies up to this many strokes
-        float holdSec;        // the cut-off half hangs this long before it slides (the "beat")
-        float slowmoSec;      // real seconds of slow motion
-        float slowmoScale;    // time scale during it
-        bool  brush;          // the 「一刀両断」 brush image (else the "N太刀で両断" text)
-        float slamFrom;       // the banner slams in from this scale ...
-        float slamShake;      // ... and shakes the camera this much when it lands (0 = it just fades in)
-        float hitstopSec;     // the freeze at the moment of the cut
+    // --- what one cut can get through: the grade (6c, 2026-11 review: the forged quality comes back as sharpness) ---
+    // A cut has a budget counted in dummies. Going nearest-first along the row, each dummy the plane crosses costs 1
+    // (+ CUT_STEEL_COST if it crosses the armor). Where the budget runs out, the blade stops inside that dummy, as deep
+    // as the rest of the budget reaches (the cut-off share of its real cross-section, CutTarget::Judge).
+    // 2026-11-25 F5: the first version priced each dummy by its measured area -- a long diagonal cost more than one
+    // "dummy", so even the first one could stop the blade. Counting dummies is predictable.
+    // 2026-11-30 (user, after F5: an A sword with S quench / S temper still could not cut the row = too hard):
+    // S and A cut all 3 (the difference is the feel: S goes through with no hit stop + slow motion, A stops for a beat
+    // in the steel), B cuts two and stops in the armor, C cuts one. The armored one costs 1 + CUT_STEEL_COST = 3.
+    struct CutBudget { char grade; float dummies; };
+    const CutBudget CUT_BUDGETS[] = {
+        { 'S', 99.0f },   // S: through everything, the armor too
+        { 'A', 5.0f  },   // the whole row: 1 + 1 + (1 + steel) = 5
+        { 'B', 2.5f  },   // two straw dummies, then it bites a little into the armored one
+        { 'C', 1.5f  },   // one, then stops halfway through the second
     };
-    const SeverTier SEVER_TIERS[] = {
-        //  strokes   hold   slow-mo  scale  brush  slam  shake  hitstop
-        {  1,        0.40f, 0.80f,   0.25f, true,  2.6f, 1.0f,  0.50f },   // 一刀両断: the special one
-        // 2026-11-10 user: a cut in two after several strokes gave no reward at all -> every cut in two now
-        // gets slow motion and a slam, only weaker than the one-stroke 一刀両断
-        // 2026-11-10 user: the freeze at the cut is the film "beat" (cut -> dead stillness -> it falls apart);
-        // 0.18 s was too short to see. Longer the fewer strokes it took. Sound, rumble, flash keep going.
-        {  3,        0.25f, 0.55f,   0.35f, false, 2.0f, 0.60f, 0.35f },   // two or three strokes
-        { INT_MAX,   0.15f, 0.35f,   0.50f, false, 1.5f, 0.35f, 0.25f },   // more
-    };
-    const SeverTier& TierFor(int strokes)
+    const float CUT_BUDGET_TUTORIAL = 99.0f;   // the tutorial: every cut goes through (practice, never a failure)
+    float CutBudgetDummies(char grade)
     {
-        for (const SeverTier& t : SEVER_TIERS) if (strokes <= t.maxStrokes) return t;
-        return SEVER_TIERS[_countof(SEVER_TIERS) - 1];
+        for (const CutBudget& b : CUT_BUDGETS) if (b.grade == grade) return b.dummies;
+        return CUT_BUDGETS[_countof(CUT_BUDGETS) - 1].dummies;   // an unknown letter: the lowest
     }
+    const float CUT_STEEL_COST = 2.0f;   // crossing the armor costs this many dummies more
+    // S: the blade goes through without a hit stop and follows through, then the world drifts in slow motion
+    const float S_SLOWMO_SEC = 0.9f, S_SLOWMO_SCALE = 0.25f;
+    const float CUT_HOLD_SEC = 0.25f;    // a cut-off half hangs this long before it slides (the film "beat")
     const float BANNER_SLAM_SEC  = 0.18f;   // scale-down time of the slam
     const float BANNER_SLAM_BACK = 1.7f;    // ease-out-back: overshoots smaller then settles (the "thud")
     const float BANNER_HOLD_SEC  = 2.0f;    // then stays ...
@@ -376,6 +383,32 @@ const CutTarget::PartDef SceneForge::CUT_PARTS[] = {
 };
 const int SceneForge::NUM_CUT_PARTS = _countof(SceneForge::CUT_PARTS);
 
+//--- The stand-in breastplate of the armored dummy (until the armor model arrives): a thin steel box just in front of
+//    the torso (the side the player faces = local +Z), as wide and a little shorter than the torso. Its own part, not
+//    overlapping the torso (two cut faces on one plane would z-fight). The torso's front is read from the model when
+//    there is one (else the box stand-in's size).
+CutTarget::PartDef SceneForge::BreastplateDef() const
+{
+    const float PLATE_THICK  = 0.012f;   // m: plate steel
+    const float PLATE_GAP    = 0.004f;   // m: off the straw (no touching faces)
+    const float PLATE_W_FRAC = 0.95f;    // share of the torso's width it covers
+    const float PLATE_H_FRAC = 0.80f;    // share of the torso's height it covers (centered)
+    const int   TORSO = 2;               // CUT_PARTS row of the torso
+    float front = TORSO_HALF.y, halfW = TORSO_HALF.x;
+    if ((int)m_cutModelParts.size() > TORSO && !m_cutModelParts[TORSO].verts.empty())
+    {
+        float zMax = -FLT_MAX, xMin = FLT_MAX, xMax = -FLT_MAX;
+        for (const MeshSlicer::Vertex& v : m_cutModelParts[TORSO].verts) { zMax = fmaxf(zMax, v.pos.z); xMin = fminf(xMin, v.pos.x); xMax = fmaxf(xMax, v.pos.x); }
+        front = zMax; halfW = 0.5f * (xMax - xMin);
+    }
+    const float halfH = 0.5f * (TORSO_TOP - WAIST_TOP) * PLATE_H_FRAC;
+    CutTarget::PartDef d = { "Breastplate", HILT_METAL_KEY, HILT_METAL_TEX,
+                             XMFLOAT3(0.0f, 0.5f * (WAIST_TOP + TORSO_TOP), front + PLATE_GAP + PLATE_THICK * 0.5f),
+                             XMFLOAT3(halfW * PLATE_W_FRAC, halfH, PLATE_THICK * 0.5f),
+                             Kind::Steel, false, CAP_WOOD };
+    return d;
+}
+
 //====================================================================
 //  models
 //====================================================================
@@ -423,6 +456,16 @@ void SceneForge::ResetTestCut()
     // The meshes are only marked for rebuilding (next update). ResetRunState also runs at
     // shutdown, where creating GPU buffers would be wasted (or unsafe).
     m_cutNeedsBuild  = true;
+    m_resultPending  = false;
+    ResetCutSwing();
+}
+
+//--- The swing and its aftermath back to "ready" (the dummies themselves are not touched). After a free cut's
+//    restore the dummies are whole already, so only this part runs (no rebuild).
+void SceneForge::ResetCutSwing()
+{
+    m_cutRestoring   = false;
+    m_cutStrawAcc    = 0.0f;
     m_cutStrikes     = 0;
     m_cutSevered     = false;
     m_cutLookYaw = m_cutLookPitch = 0.0f;
@@ -436,19 +479,21 @@ void SceneForge::ResetTestCut()
     m_cutKick      = XMFLOAT2(0.0f, 0.0f);
     m_cutLean = m_cutFovPunch = m_cutSlowmo = 0.0f;
     m_cutBannerAt  = -1.0f;
+    m_cutPracticeResetAt = -1.0f;
+    m_cutSide = 0.0f;
     m_cutAngle = atan2f(-sinf(m_cutSlashTilt), -cosf(m_cutSlashTilt));   // the first angle: Zornhau, upper right -> lower left
 }
 
 //--- Where dummy i stands: the first one at m_cutPosXZ, the rest in a row behind it, away from where the
 //    player stands (the player always stands in front of the first one, see SetupStationView).
-//    The row runs along the dummy's facing axis: its front (sin yaw, cos yaw) points at the player.
-//    Every other one is shifted sideways by CUT_ROW_STAGGER, left / right in turn (2026-11-22 F5: in one straight line
-//    the first hid the rest from the front -- now all four can be seen, and a diagonal cut can pass through several).
 XMFLOAT3 SceneForge::CutDummyFoot(int i)
 {
+    // Straight back from the first one, every other one jogged a little sideways (CUT_ROW_JOG) so the heads behind
+    // can be seen. The cut plane runs level-forward (PlanStrike), so a row straight behind is crossed at the aimed
+    // height all along: aim at the first torso and the cut reaches all four (if the sword is good enough).
     const float back = CUT_ROW_SPACING * (float)i;
-    const float side = (i == 0) ? 0.0f : ((i % 2) ? CUT_ROW_STAGGER : -CUT_ROW_STAGGER);   // 1st on the line, then right / left / right
-    const float s = sinf(m_cutYaw), c = cosf(m_cutYaw);   // front = (s, 0, c); its side = (c, 0, -s)
+    const float side = (i % 2) ? CUT_ROW_JOG : 0.0f;
+    const float s = sinf(m_cutYaw), c = cosf(m_cutYaw);   // front = (s, 0, c) points at the player; its side = (c, 0, -s)
     return XMFLOAT3(m_cutPosXZ[0] - s * back + c * side, CutGroundY(), m_cutPosXZ[1] - c * back - s * side);
 }
 
@@ -517,18 +562,105 @@ bool SceneForge::FocusSlowsWorld() const
 void SceneForge::FinishTestCut()
 {
     m_cutSevered     = true;
+    m_cutRecordSevered = CutSeveredCount();   // the record (the result card). The free cuts at the result do not change it
     m_cutBannerAt    = m_time;
-    m_cutBannerBrush = false;           // the text banner (the count), not the one-stroke brush
+    m_cutBannerBrush = (CutSeveredCount() >= CUT_DUMMY_COUNT);   // the whole row in one cut = the 「一刀両断」 brush; else the count 「両断 N/4」
     m_cutBannerSlam  = FINISH_SLAM_FROM;
     m_cutBannerShake = FINISH_SLAM_SHAKE;
     m_cutBannerLanded = false;
+}
+
+//--- After the one cut of the run (the last step) and its banner: the record is written now (so leaving the result early
+//    loses nothing), then behind a fade the result in the smithy plays (FinishGame -> StartResultStage).
+//    2026-11-30 user: the smithy result gives the sense of achievement; from it the player may go and cut freely
+//    at any time (UpdateResult -> StartFreeCut). The record (m_cutRecordSevered) was set by the one cut.
+void SceneForge::BeginCutResult()
+{
+    WritePlaytestLog();
+    UpdateBestRecord();
+    m_resultPending = true;   // the fade to the result starts as soon as no other fade is running (UpdateTestCut)
+}
+
+//--- From the smithy result (Use, at any moment, also during its show): back to the dummies to cut for fun.
+//    Only the smithy show (the sword on the anvil, its camera) is left behind: the record card keeps playing on the
+//    same clock over the test cut, and the music with it (2026-11-30 user). No grade banner, no record change; after
+//    each cut the fallen pieces fade and the dummies grow back (AfterCut -> UpdateTestCut). Confirm: skip / title.
+void SceneForge::StartFreeCut()
+{
+    Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
+    m_fade.Transition([this] {
+        m_state       = GAME_PLAY;
+        m_resultAtCut = true;                   // = the free cutting
+        m_station     = Station::TestCut;       // the result laid the sword on the anvil: it is back in the hand
+        m_workAt      = Station::TestCut;
+        m_carrying    = false;
+        m_walkMode    = false;
+        m_modeTrans   = ModeTrans::None;
+        SetupStationView(Station::TestCut);
+        ResetTestCut();                         // a whole row, the sword lowered (m_resultTime runs on: the card)
+    });
+}
+
+//--- The best record (the title shows it: a reason to play again, 2026-11 review). Kept in a small text file so it
+//    survives a restart: "grade <letter>" and "severed <n>". The two are best separately (the best grade and the most
+//    dummies cut in two need not come from the same run).
+namespace
+{
+    const char* const BEST_RECORD_PATH = "Assets/best_record.txt";
+    int GradeRank(char g) { const char* order = "CBAS"; const char* p = g ? strchr(order, g) : nullptr; return p ? (int)(p - order) : -1; }
+}
+
+void SceneForge::LoadBestRecord()
+{
+    m_bestGrade = 0; m_bestSevered = 0;
+    FILE* fp = nullptr;
+    if (fopen_s(&fp, BEST_RECORD_PATH, "r") != 0 || !fp) return;
+    char key[32]; char letter = 0; int n = 0;
+    while (fscanf_s(fp, "%31s", key, (unsigned)sizeof(key)) == 1)
+    {
+        if (strcmp(key, "grade") == 0 && fscanf_s(fp, " %c", &letter, 1) == 1 && GradeRank(letter) >= 0) m_bestGrade = letter;
+        else if (strcmp(key, "severed") == 0 && fscanf_s(fp, "%d", &n) == 1) m_bestSevered = (n < CUT_DUMMY_COUNT) ? n : CUT_DUMMY_COUNT;   // a record from a longer row (4 dummies before 2026-11-30) must not read "4/3"
+    }
+    fclose(fp);
+}
+
+void SceneForge::UpdateBestRecord()
+{
+    if (CutPractice()) return;   // the tutorial is practice, not a record
+    const char g = GradeLetter();
+    bool changed = false;
+    if (GradeRank(g) > GradeRank(m_bestGrade)) { m_bestGrade = g; changed = true; }
+    if (m_cutRecordSevered > m_bestSevered)    { m_bestSevered = m_cutRecordSevered; changed = true; }
+    if (!changed) return;
+    FILE* fp = nullptr;
+    if (fopen_s(&fp, BEST_RECORD_PATH, "w") != 0 || !fp) return;
+    fprintf(fp, "grade %c\nsevered %d\n", m_bestGrade, m_bestSevered);
+    fclose(fp);
 }
 
 //--- The cut is over (the swing, or the pull-out of a stuck blade). It hit something = the test is done;
 //    it cut only air = lower the sword and try again (the reward is not taken away by a bad aim).
 void SceneForge::AfterCut()
 {
-    if (m_plan.cutSomething) FinishTestCut();
+    if (m_plan.cutSomething && m_resultAtCut)
+    {
+        // The free cutting after the result (2026-11-30 user): no count, no grade -- just let the pieces fall, then
+        // they fade and the dummies grow back (UpdateTestCut)
+        m_cutPracticeResetAt = m_time + FREE_CUT_RESTORE_DELAY_SEC;
+    }
+    else if (m_plan.cutSomething && CutRepeats())
+    {
+        // The tutorial (practice): show the count, let the halves fall, then a fade puts a new row up (UpdateTestCut).
+        // The course counts as learned (its ✓).
+        m_cutBannerAt    = m_time;
+        m_cutBannerBrush = (CutSeveredCount() >= CUT_DUMMY_COUNT);
+        m_cutBannerSlam  = FINISH_SLAM_FROM;
+        m_cutBannerShake = FINISH_SLAM_SHAKE;
+        m_cutBannerLanded = false;
+        m_cutPracticeResetAt = m_time + CUT_PRACTICE_RESET_SEC;
+        if (CutPractice() && m_courseIdx >= 0 && m_courseIdx < (int)m_courseDone.size()) m_courseDone[m_courseIdx] = true;
+    }
+    else if (m_plan.cutSomething) FinishTestCut();
     else Say((const char*)u8"空を斬った…", VOICE_COL);
     BeginSlashPhase(SlashPhase::Recover);
 }
@@ -556,7 +688,17 @@ void SceneForge::UpdateTestCut(float tick)
     if (m_cutNeedsBuild)
     {
         LoadCutModels();
-        for (CutTarget& t : m_cutTargets) t.Build(CUT_PARTS, NUM_CUT_PARTS, &m_cutModelParts);
+        for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
+        {
+            if (i != CUT_ARMORED_DUMMY) { m_cutTargets[i].Build(CUT_PARTS, NUM_CUT_PARTS, &m_cutModelParts); continue; }
+            // The last dummy wears steel (2026-11 review: a stronger target for the sense of achievement; only a
+            // good sword gets through). Until the armor model arrives: a breastplate box on the torso's front.
+            std::vector<CutTarget::PartDef> defs(CUT_PARTS, CUT_PARTS + NUM_CUT_PARTS);
+            std::vector<MeshSlicer::Mesh>   meshes = m_cutModelParts;
+            defs.push_back(BreastplateDef());
+            meshes.push_back(MeshSlicer::Mesh());   // no model yet: the box stand-in
+            m_cutTargets[i].Build(defs.data(), (int)defs.size(), &meshes);
+        }
         m_cutNeedsBuild = false;
     }
     for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
@@ -569,6 +711,44 @@ void SceneForge::UpdateTestCut(float tick)
         if (t.TakeLanded(landedAt)) Audio::PlayAt(Audio::SE_CUT_FALL, landedAt, FALL_VOLUME);
     }
     if (m_cutSlowmo > 0.0f && m_slashHitstop <= 0.0f) m_cutSlowmo -= tick;   // the slow motion starts after the freeze (it is not eaten by it)
+    // the one cut is over and recorded: behind a fade, the smithy result (a fade already running is waited out, not lost)
+    if (m_resultPending && !m_fade.IsBusy())
+    {
+        m_resultPending = false;
+        m_fade.Transition([this] { FinishGame(); });
+    }
+    // the free cutting after the result: the pieces have fallen -> they fade and every dummy grows back (CutTarget::BeginRestore)
+    if (m_resultAtCut && m_cutPracticeResetAt >= 0.0f && m_time >= m_cutPracticeResetAt)
+    {
+        m_cutPracticeResetAt = -1.0f;
+        for (CutTarget& t : m_cutTargets) t.BeginRestore(FREE_CUT_FADE_SEC, FREE_CUT_GROW_SEC);
+        m_cutRestoring = true;
+    }
+    if (m_cutRestoring)
+    {
+        // the growing front sheds a little straw (it hides the seam where the part is still being revealed)
+        m_cutStrawAcc += tick;
+        const bool shed = (m_cutStrawAcc >= FREE_CUT_STRAW_INTERVAL);
+        if (shed) m_cutStrawAcc = 0.0f;
+        bool any = false;
+        for (const CutTarget& t : m_cutTargets)
+        {
+            if (t.Restoring()) any = true;
+            XMFLOAT3 front, out;
+            if (shed && t.Growing(front, out))
+                m_particles.SpawnStraw(front, out, STRAW_SPREAD, FREE_CUT_STRAW_COUNT, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
+        }
+        if (!any) ResetCutSwing();   // whole again: ready for the next cut
+    }
+    // tutorial practice: the halves have fallen -> behind a fade, a new row stands (a cut never "heals" in view)
+    if (m_cutPracticeResetAt >= 0.0f && m_time >= m_cutPracticeResetAt && !m_fade.IsBusy())
+    {
+        m_cutPracticeResetAt = -1.0f;
+        m_fade.Transition([this] {
+            ResetTestCut();
+            Say((const char*)u8"もう一度。（Escで終える）", VOICE_COL);
+        });
+    }
 }
 
 //====================================================================
@@ -753,7 +933,11 @@ SceneForge::SwordPose SceneForge::SwingPose(float theta, XMFLOAT2 s2)
 //    onto the arc (SWING_BLEND_FRAC). Search: "Zornhut longsword".
 SceneForge::SwordPose SceneForge::WindPose()
 {
-    SwordPose p = SwingPose(XMConvertToRadians(m_windDeg), m_slashDir);
+    // The raised sword always stands in the same guard (Zornhut, over the right shoulder), whatever angle the cut will
+    // take: turning the angle only turns the cut line (2026-11-25 F5: the sword spun round with it like a fan blade).
+    // At the release the swing blends from this guard into the arc of the chosen angle (SWING_BLEND_FRAC).
+    const XMFLOAT2 guardDir(-cosf(m_cutSlashTilt), -sinf(m_cutSlashTilt));
+    SwordPose p = SwingPose(XMConvertToRadians(m_windDeg), guardDir);
     XMVECTOR E, F, R, U;
     if (!CameraBasis(E, F, R, U)) return p;
     XMStoreFloat3(&p.guard, E + F * m_windHand.x + R * m_windHand.y + U * m_windHand.z);
@@ -844,7 +1028,8 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
                            : (m_slashPhase == SlashPhase::Stuck) ? m_cutLean : 0.0f;
     m_cutLean = Lerp::Damp(m_cutLean, leanTarget, LEAN_LAMBDA, dt);
 
-    const bool canInput = inputOn && SwordAtStation() && !m_cutSevered && !m_clearDecided;
+    // one cut, then nothing until the next row stands (practice) / the test is over (2026-11-25 F5: a second cut right after the first slipped in)
+    const bool canInput = inputOn && SwordAtStation() && !m_cutSevered && !m_clearDecided && m_cutPracticeResetAt < 0.0f && !m_cutRestoring && !m_fade.IsBusy();
     if (m_slashPhase == SlashPhase::Idle) m_slashDir = XMFLOAT2(cosf(m_cutAngle), sinf(m_cutAngle));   // the edge's angle (turned while focusing)
     // hit stop: everything of the test cut holds still for a moment -- the blade, the dummy, the falling
     // half, the straw bits (TestCutTimeScale is 0) -- while the camera shakes. 2026-11-10 F5: freezing only
@@ -854,6 +1039,7 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
     switch (m_slashPhase)
     {
     case SlashPhase::Idle:
+        m_cutSide = Lerp::Damp(m_cutSide, 0.0f, CUT_SIDE_RETURN_LAMBDA, tick);   // not focusing: the body stands in the middle
         // F6 open + "show the wind-up": hold the sword in the wind-up pose so it can be tuned (input is frozen there)
         m_swordPose = (m_swordPanelOpen && m_previewWind) ? WindPose() : LowGuardPose();
         if (!(m_swordPanelOpen && m_previewWind)) AvoidDummy(m_swordPose);
@@ -873,6 +1059,10 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
         m_swordPose = LerpPose(m_swordFrom, WindPose(), EaseOutBack(m_raiseTime / RITUAL_RAISE_SEC, RAISE_OVERSHOOT));
         if (!canInput) { BeginSlashPhase(SlashPhase::Recover); break; }   // e.g. the pause menu: lower the sword
         m_cutAngle -= InputActions::MoveX() * CUT_ANGLE_SPEED * tick;    // right (D / stick right) turns it clockwise on the screen
+        // optional (2026-11-25 user): Q/E (LB/RB) shift the body a little sideways to line the cut up differently.
+        //   Kept small, so using it or not changes the outcome only a little (the row is laid out for the middle).
+        const float side = (InputActions::Held(Action::SideRight) ? 1.0f : 0.0f) - (InputActions::Held(Action::SideLeft) ? 1.0f : 0.0f);
+        m_cutSide = fminf(fmaxf(m_cutSide + side * CUT_SIDESTEP_SPEED * tick, -CUT_SIDESTEP_MAX), CUT_SIDESTEP_MAX);
         m_cutAngle  = atan2f(sinf(m_cutAngle), cosf(m_cutAngle));         // keep it within -pi..pi
         m_slashDir  = XMFLOAT2(cosf(m_cutAngle), sinf(m_cutAngle));       // the blade travels this way on the screen (right x / up y)
         if (InputActions::Held(Action::Use)) break;
@@ -951,6 +1141,7 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
     {
         // back to the low guard; the next strike needs a new focus (no combo)
         m_slashT += dt / RECOVER_SEC;
+        m_cutSide = Lerp::Damp(m_cutSide, 0.0f, CUT_SIDE_RETURN_LAMBDA, tick);   // the body steps back to the middle
         SwordPose low = LowGuardPose();
         AvoidDummy(low);
         m_swordPose = LerpPose(m_swordFrom, low, Ease(m_slashT));
@@ -979,6 +1170,7 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
 void SceneForge::PlanStrike()
 {
     m_plan = StrikePlan{};
+    for (int i = 0; i < CUT_DUMMY_COUNT; ++i) { m_lastCutWhy[i] = CutWhy::None; m_lastCutShare[i] = 0.0f; }   // F5: what this cut does to each dummy (filled below)
     CameraBase* cam = GetObj<CameraBase>("Camera");
     if (!cam) return;
     const XMFLOAT3 eye = cam->GetPos(), look = cam->GetLook();
@@ -1012,26 +1204,62 @@ void SceneForge::PlanStrike()
         if (target < 0) return;   // a whiff: nothing in reach
     }
     m_plan.reach  = true;
-    m_plan.target = target;
-    CutTarget& dummy = m_cutTargets[target];
 
-    const XMVECTOR s = R * m_slashDir.x + U * m_slashDir.y;
+    // The cut plane: through the crosshair's point, along the LEVEL forward direction (not the line of sight) and the
+    // chosen angle. 2026-11-25 F5: a plane along the line of sight runs down toward the ground (the eye is above the
+    // torsos), so the far dummies were crossed at the post or not at all. A swordsman cuts level-forward through what
+    // stands behind: the plane keeps the aimed height all along the row.
+    const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
+    XMVECTOR Fh = XMVectorSetY(F, 0.0f);
+    const float MIN_LEN = 1e-3f;   // looking straight down: no level forward -> the line of sight
+    Fh = (XMVectorGetX(XMVector3Length(Fh)) > MIN_LEN) ? XMVector3Normalize(Fh) : F;
+    const XMVECTOR s = R * m_slashDir.x + up * m_slashDir.y;   // the angle on the screen, laid on the level basis
+    const XMVECTOR P = XMLoadFloat3(&eye) + F * t;             // the crosshair's point on the first dummy
     CutTarget::Aim& aim = m_plan.aim;
-    XMStoreFloat3(&aim.point, XMLoadFloat3(&eye) + F * t);
-    XMStoreFloat3(&aim.normal, XMVector3Normalize(XMVector3Cross(F, s)));
+    XMStoreFloat3(&aim.point, P);
+    XMStoreFloat3(&aim.normal, XMVector3Normalize(XMVector3Cross(Fh, s)));
     XMStoreFloat3(&aim.swingDir, s);
-    aim.eye = eye;
-    aim.viewDir = m_plan.fwd;
-    m_plan.power  = INTERIM_CUT_POWER;
-    m_plan.judged = dummy.Judge(aim, m_plan.power, INTERIM_CUT_POWER);
-    if (m_plan.judged.hit && dummy.HasWound())
+    // the slit is looked for along level rays IN the plane, from a point the same level distance behind the aim point
+    const float back = XMVectorGetX(XMVector3Length(XMVectorSetY(XMVectorSubtract(P, XMLoadFloat3(&eye)), 0.0f)));
+    XMStoreFloat3(&aim.eye, P - Fh * back);
+    XMStoreFloat3(&aim.viewDir, Fh);
+
+    // 6c: what this one cut gets through. The budget (in dummies) comes from the grade; each dummy the plane crosses
+    // within reach costs one (+ the armor), nearest first; where it runs out, the blade stops.
+    const float budget = CutPractice() ? CUT_BUDGET_TUTORIAL : CutBudgetDummies(GradeLetter());   // in dummies
+    int   order[CUT_DUMMY_COUNT]; float dist2[CUT_DUMMY_COUNT]; int n = 0;
+    for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
     {
-        // there is one wound: this slash goes into it (the arc follows the slash that opened it)
-        aim = dummy.WoundAim();
-        m_plan.eye = aim.eye;
-        m_plan.fwd = aim.viewDir;
-        m_plan.judged = dummy.Judge(aim, m_plan.power, INTERIM_CUT_POWER);
+        const XMFLOAT3 foot = CutDummyFoot(i);
+        const float fx = foot.x - eye.x, fz = foot.z - eye.z, d2 = fx * fx + fz * fz;
+        if (d2 > CutRowReach() * CutRowReach()) { m_lastCutWhy[i] = CutWhy::OutOfReach; continue; }   // out of the blade's reach
+        const CutTarget::StrikeResult probe = m_cutTargets[i].Judge(aim, 0.0f, 1.0f);   // only to measure the section
+        if (!probe.hit) { m_lastCutWhy[i] = CutWhy::Missed; continue; }   // the plane passes beside this one
+        m_lastCutWhy[i] = CutWhy::Crossed;   // the plane crosses it (whether it was cut in two is decided by the cut, ApplyStrike)
+        m_plan.cost[i] = 1.0f + (probe.steel ? CUT_STEEL_COST : 0.0f);   // one dummy (+ the armor)
+        int k = n++;
+        while (k > 0 && dist2[k - 1] > d2) { order[k] = order[k - 1]; dist2[k] = dist2[k - 1]; --k; }   // keep nearest first
+        order[k] = i; dist2[k] = d2;
     }
+    m_lastCutBudget = budget;
+    m_lastCutCost   = 0.0f;
+    if (n == 0) { m_plan.judged = CutTarget::StrikeResult{}; return; }   // the plane crosses nothing: cuts only air
+    float left = budget;
+    for (int k = 0; k < n; ++k)
+    {
+        const int i = order[k];
+        if (left >= m_plan.cost[i]) { m_plan.willCut[i] = true; left -= m_plan.cost[i]; m_lastCutCost += m_plan.cost[i]; continue; }
+        m_plan.stuck = i;           // the budget runs out inside this one
+        m_lastCutWhy[i] = CutWhy::Stuck;
+        for (int r = k + 1; r < n; ++r) m_lastCutWhy[order[r]] = CutWhy::NotReached;   // the blade stopped before these
+        m_plan.left  = left;
+        m_lastCutCost += left;
+        break;
+    }
+    m_plan.target = (m_plan.stuck >= 0) ? m_plan.stuck : order[0];
+    CutTarget& dummy = m_cutTargets[m_plan.target];
+    m_plan.judged = (m_plan.stuck >= 0) ? dummy.Judge(aim, m_plan.left, m_plan.cost[m_plan.stuck])
+                                        : dummy.Judge(aim, m_plan.cost[m_plan.target], m_plan.cost[m_plan.target]);
     if (!m_plan.judged.hit) return;
     // where on the arc the blade stops (if it is not enough); never inside the part of the swing that
     // still blends out of the wind-up (the blade is not on the arc there yet)
@@ -1078,73 +1306,75 @@ float SceneForge::ThetaAtOffset(float offset, float depth)
 //--- The blade arrives (it stops in the notch, or passes straight in front): do what was planned.
 void SceneForge::ApplyStrike()
 {
-    if (!m_plan.reach || m_plan.target < 0) return;   // nothing in reach: a whiff
-    CutTarget& dummy = m_cutTargets[m_plan.target];
-    // 6a: every cut in two gets the one-stroke payoff (6c picks it from the grade)
-    const int INTERIM_TIER_STROKES = 1;
-    const SeverTier& tier = TierFor(INTERIM_TIER_STROKES);
-    const CutTarget::StrikeResult r = dummy.Strike(m_plan.aim, m_plan.power, INTERIM_CUT_POWER, PUSH_SCALE, tier.holdSec);
-    if (!r.hit) return;                          // the plane passed beside the dummy: a whiff
+    if (!m_plan.reach || m_plan.target < 0 || !m_plan.judged.hit) return;   // nothing crossed: a whiff (cuts only air)
     const XMFLOAT3& sw = m_plan.aim.swingDir;
     const XMFLOAT3 back(-m_plan.fwd.x, -m_plan.fwd.y, -m_plan.fwd.z);   // out of the cut, toward the player
-    m_plan.cutSomething = r.cut;
-    // The one cut goes on through every other dummy of the row that its plane crosses within reach (one decisive
-    // stroke through the row). 6b: as if every sword were S; 6c limits it by the grade (what it can still cut through).
-    if (r.cut)
-        for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
-        {
-            if (i == m_plan.target) continue;
-            const XMFLOAT3 foot = CutDummyFoot(i);
-            const float fx = foot.x - m_plan.eye.x, fz = foot.z - m_plan.eye.z;
-            if (fx * fx + fz * fz > CutRowReach() * CutRowReach()) continue;   // out of the blade's reach
-            const CutTarget::StrikeResult ri = m_cutTargets[i].Strike(m_plan.aim, m_plan.power, INTERIM_CUT_POWER, PUSH_SCALE, tier.holdSec);
-            if (!ri.cut) continue;
-            m_particles.SpawnStraw(ri.entry, sw, STRAW_SPREAD, STRAW_CUT, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
-            m_cutTargets[i].Push(XMFLOAT3(sw.x * CUT_IMPULSE, sw.y * CUT_IMPULSE, sw.z * CUT_IMPULSE), ri.entry);
-        }
+    auto push = [&](CutTarget& t, float impulse, const XMFLOAT3& at) { t.Push(XMFLOAT3(sw.x * impulse, sw.y * impulse, sw.z * impulse), at); };
 
-    if (r.cut)
+    // every dummy the budget covers is cut through (6c: PlanStrike decided which)
+    bool severedAny = false;
+    for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
     {
-        m_slashHitstop = m_cutHitstopCut;
+        if (!m_plan.willCut[i]) continue;
+        const CutTarget::StrikeResult ri = m_cutTargets[i].Strike(m_plan.aim, m_plan.cost[i], m_plan.cost[i], PUSH_SCALE, CUT_HOLD_SEC);
+        if (!ri.cut) continue;
+        m_plan.cutSomething = true;
+        m_lastCutWhy[i] = ri.severed ? CutWhy::Severed : CutWhy::Chipped;
+        m_lastCutShare[i] = ri.share;
+        if (ri.severed) severedAny = true;
+        m_particles.SpawnStraw(ri.entry, sw, STRAW_SPREAD, STRAW_CUT, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
+        push(m_cutTargets[i], CUT_IMPULSE, ri.entry);   // the stump rocks
+    }
+    if (severedAny)   // cut in two: the punch (the count lands as the banner when the cut is over, FinishTestCut)
+    {
+        m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_SEVER);
+        Haptics::Pulse(RUMBLE_SEVER, RUMBLE_SEVER_SEC);
+        Audio::PlayAt(Audio::SE_CUT_SEVER, m_plan.aim.point, SEVER_VOLUME);
+        Audio::PlayAt(Audio::SE_COLD, m_plan.aim.point, SEVER_PIANG_VOLUME, SEVER_PIANG_PITCH);
+    }
+
+    if (m_plan.stuck < 0)
+    {
+        // It went through everything it met. S: no hit stop -- the blade follows through and the world drifts in
+        // slow motion (2026-11 review: nothing stops a good sword). Otherwise a short hit stop.
+        const bool sGrade = (GradeLetter() == 'S') || CutPractice();   // the tutorial cuts like an S sword (practice, the full payoff)
+        m_slashHitstop = sGrade ? 0.0f : m_cutHitstopCut;
+        if (sGrade) { m_cutSlowmo = S_SLOWMO_SEC; m_cutSlowmoScale = S_SLOWMO_SCALE; }
         XMStoreFloat3(&m_recoilDir, XMVectorNegate(XMLoadFloat3(&sw)));   // knocked back against the swing
-        m_swordRecoilVel = RECOIL_KICK_CUT;
+        m_swordRecoilVel = sGrade ? 0.0f : RECOIL_KICK_CUT;
         m_shake = fmaxf(m_shake, CUT_SHAKE);
         m_cutKick = XMFLOAT2(m_slashDir.x * KICK_CUT, m_slashDir.y * KICK_CUT);   // the view follows the blade through
         m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_CUT);
         Haptics::Pulse(RUMBLE_CUT, RUMBLE_CUT_SEC);
-        Audio::PlayAt(Audio::SE_CUT_SEVER, m_plan.aim.point, SEVER_VOLUME);
-        Audio::PlayAt(Audio::SE_COLD, m_plan.aim.point, SEVER_PIANG_VOLUME, SEVER_PIANG_PITCH);
-        m_particles.SpawnStraw(m_plan.aim.point, sw, STRAW_SPREAD, STRAW_CUT, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
-        dummy.Push(XMFLOAT3(sw.x * CUT_IMPULSE, sw.y * CUT_IMPULSE, sw.z * CUT_IMPULSE), m_plan.aim.point);   // the stump rocks
-        if (!r.coreHit) return;   // only the head or the post: no punch (that dummy still stands)
-        // cut in two: the punch. The count lands once as the banner 「両断 N/4」 when the cut is over (FinishTestCut);
-        // the payoff by grade (no hit stop + slow motion for S, stuck for a poor sword) is step 6c.
-        m_cutFovPunch    = fmaxf(m_cutFovPunch, FOV_PUNCH_SEVER);
-        Haptics::Pulse(RUMBLE_SEVER, RUMBLE_SEVER_SEC);
+        return;
     }
-    else
-    {
-        // short of enough: the blade bites in and stops dead (it will be pulled out)
-        m_slashHitstop = m_cutHitstopStuck;
-        XMStoreFloat3(&m_recoilDir, XMVectorNegate(XMLoadFloat3(&sw)));
-        m_swordRecoilVel = RECOIL_KICK_STUCK;
-        m_shake = fmaxf(m_shake, STUCK_SHAKE);
-        m_cutKick = XMFLOAT2(m_slashDir.x * KICK_STUCK, m_slashDir.y * KICK_STUCK);
-        Haptics::Pulse(RUMBLE_STUCK, RUMBLE_STUCK_SEC);
-        Audio::PlayAt(Audio::SE_CUT_BITE, r.stop, BITE_VOLUME);
-        m_particles.SpawnStraw(r.stop, back, STRAW_SPREAD, STRAW_STUCK, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
-        m_trailHead  = m_plan.thetaStop;             // the streak stops where the blade did
-        m_stuckPose  = m_swordPose;
-        XMStoreFloat4x4(&m_stuckDummyWorld, dummy.World());   // where the dummy stood when the blade stopped (FollowDummy)
-        dummy.Push(XMFLOAT3(sw.x * BITE_IMPULSE, sw.y * BITE_IMPULSE, sw.z * BITE_IMPULSE), r.stop);
-        m_stuckTime  = 0.0f;
-        BeginSlashPhase(SlashPhase::Stuck);
-        // The tempering shows in the edge (decided 2026-10-20 for the armor; kept for the stuck blade 2026-10-29):
-        //   too hard -> it chips, too soft -> it rolls. Well tempered: nothing to say.
-        const float temper = TemperAvg();
-        if (temper < TEMPER_IDEAL_MIN)      Say((const char*)u8"刃が欠けた…硬すぎて脆い", VOICE_COL);
-        else if (temper > TEMPER_IDEAL_MAX) Say((const char*)u8"刃がまくれた…柔らかすぎる", VOICE_COL);
-    }
+
+    // The budget ran out inside this dummy: the blade bites in and stops dead (hit stop), quivers, is pulled out.
+    CutTarget& dummy = m_cutTargets[m_plan.stuck];
+    const CutTarget::StrikeResult r = dummy.Strike(m_plan.aim, m_plan.left, m_plan.cost[m_plan.stuck], PUSH_SCALE, CUT_HOLD_SEC);
+    m_plan.cutSomething = true;   // it hit something: after the pull-out the test cut is over
+    m_slashHitstop = m_cutHitstopStuck;
+    XMStoreFloat3(&m_recoilDir, XMVectorNegate(XMLoadFloat3(&sw)));
+    m_swordRecoilVel = RECOIL_KICK_STUCK;
+    m_shake = fmaxf(m_shake, STUCK_SHAKE);
+    m_cutKick = XMFLOAT2(m_slashDir.x * KICK_STUCK, m_slashDir.y * KICK_STUCK);
+    Haptics::Pulse(RUMBLE_STUCK, RUMBLE_STUCK_SEC);
+    Audio::PlayAt(Audio::SE_CUT_BITE, r.stop, BITE_VOLUME);
+    m_particles.SpawnStraw(r.stop, back, STRAW_SPREAD, STRAW_STUCK, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
+    m_trailHead  = m_plan.thetaStop;             // the streak stops where the blade did
+    m_stuckPose  = m_swordPose;
+    XMStoreFloat4x4(&m_stuckDummyWorld, dummy.World());   // where the dummy stood when the blade stopped (FollowDummy)
+    push(dummy, BITE_IMPULSE, r.stop);
+    m_stuckTime  = 0.0f;
+    BeginSlashPhase(SlashPhase::Stuck);
+    // why it stopped: the armor, or the edge itself. The tempering shows in the edge (decided 2026-10-20):
+    //   too hard -> it chips, too soft -> it rolls.
+    if (m_resultAtCut) return;   // the free cutting after the result: no verdict, just the feel (2026-11-30 user)
+    const float temper = TemperAvg();
+    if (r.steel)                        Say((const char*)u8"鎧に止められた…", VOICE_COL);
+    else if (temper < TEMPER_IDEAL_MIN) Say((const char*)u8"刃が欠けた…硬すぎて脆い", VOICE_COL);
+    else if (temper > TEMPER_IDEAL_MAX) Say((const char*)u8"刃がまくれた…柔らかすぎる", VOICE_COL);
+    else                                Say((const char*)u8"斬り切れなかった…", VOICE_COL);
 }
 
 //====================================================================

@@ -140,6 +140,16 @@ void SceneForge::UpdateWalkLook()
 	if (m_walkPitch < -m_walkPitchLim) m_walkPitch = -m_walkPitchLim;
 }
 
+//--- 足元の高さ: 家の中(反射プローブの部屋の箱の中)= 床 / 外 = 外の地面。2026-11-30: 足はいつも家の床の高さだった
+//    = 外では草より約16cm浮き、試し切りで「急に背が伸びた」様に見えた。家が無ければ床。
+float SceneForge::GroundUnder(float x, float z)
+{
+	XMFLOAT3 mn, mx;
+	if (!ReflectionProbe::RoomBox(mn, mx)) return m_walkFloorY;
+	const bool inside = (x >= mn.x && x <= mx.x && z >= mn.z && z <= mx.z);
+	return inside ? m_walkFloorY : CutGroundY();
+}
+
 //--- 走動モードのカメラ = 玩家の目線に置く一人称カメラ。
 //    位置 = 玩家座標 + 目線高。向き = 玩家yaw(左右) + m_walkPitch(上下)。
 void SceneForge::ApplyWalkCamera()
@@ -271,7 +281,8 @@ bool SceneForge::PlanDoorRoute()
 	// 扉を見る点は目の高さ(水平に見る)。扉の箱の中心を見ると、扉の上の方を見上げた(2026-11-10 F5)
 	XMStoreFloat3(&m_routeDoor, XMVectorSetY(c, m_walkFloorY + m_walkEyeH));
 	XMStoreFloat3(&m_routeIn,  XMVectorSetY(XMVectorSubtract(c, XMVectorScale(out, ROUTE_DOOR_STAND)), eyeY));
-	XMStoreFloat3(&m_routeOut, XMVectorSetY(XMVectorAdd(c, XMVectorScale(out, ROUTE_DOOR_OUT)), eyeY));
+	const XMVECTOR outP = XMVectorAdd(c, XMVectorScale(out, ROUTE_DOOR_OUT));
+	XMStoreFloat3(&m_routeOut, XMVectorSetY(outP, GroundUnder(XMVectorGetX(outP), XMVectorGetZ(outP)) + m_walkEyeH));	// 扉の外 = 外の地面の上の目
 
 	// 区間の秒 = 距離 / 過渡の速さ(短すぎ・長すぎは過渡と同じ範囲に収める)。扉の開く間 = 扉の開く時間 + 少しの間
 	auto segFor = [&](const XMFLOAT3& a, const XMFLOAT3& b) {
@@ -369,7 +380,8 @@ void SceneForge::BeginExitStation()
 	float dx = target.x - eye.x, dz = target.z - eye.z;
 	float len = sqrtf(dx * dx + dz * dz); if (len < 1e-4f) { dx = 0.0f; dz = 1.0f; len = 1.0f; }
 	dx /= len; dz /= len;										// 作業点への水平方向
-	XMFLOAT3 foot(eye.x - dx * m_exitStepBack, m_walkFloorY, eye.z - dz * m_exitStepBack);
+	XMFLOAT3 foot(eye.x - dx * m_exitStepBack, 0.0f, eye.z - dz * m_exitStepBack);
+	foot.y = GroundUnder(foot.x, foot.z);						// 外の工位(藁人形)から出たら外の地面の上
 	m_player.Init(foot, atan2f(dx, dz));						// 作業点の方を向いて立つ
 	float eyeY  = foot.y + m_walkEyeH;
 	float horiz = len + m_exitStepBack;							// 目から作業点までの水平距離
@@ -407,10 +419,10 @@ void SceneForge::UpdateModeTrans(float tick)
 	if (m_introPhase == IntroPhase::CameraMove) FinishIntro();	// タイトル→金床の導入もここで終わり(BGM 切替、HUD が出る)
 	m_modeTrans = ModeTrans::None;
 
-	// 焼き戻しで火钳で構えたまま出た: 火钳を離さない専用の拍子表(Q = そのまま持ち上げる / E = 炉に置いて火钳を腰へ)。
+	// 焼き戻しで火钳で構えたまま出た: 火钳を離さない専用の拍子表(E = そのまま持ち上げる。2026-11-27 から E は鉄を持って出る)。
 	//   加熱と同じ流れ(火钳が消えて腰から抜き直す)は不自然だった(2026-10-19 F5)
 	if (m_walkMode && m_exitFromTemper) PlaySequence(m_gripAfterExit ? SEQ_TEMPER_LIFT : SEQ_TEMPER_RELEASE, m_workAt);
-	// Q/X で出た時: 走動になったその場で、火钳で掴む拍子表を始める(走動中に鉄を見て Q を押したのと同じ流れ)
+	// 鉄を持って出た時(E): 走動になったその場で、火钳で掴む拍子表を始める(走動中に鉄を見て E を押したのと同じ流れ)
 	else if (m_walkMode && m_gripAfterExit && !m_carrying) PlaySequence(SEQ_GRIP_IRON, m_workAt);
 	m_gripAfterExit = false;
 	m_exitFromTemper = false;
@@ -703,14 +715,20 @@ void SceneForge::StationView(Station s, XMFLOAT3& eye, XMFLOAT3& target)
 	{
 		// 試し切り: 立つ所(柱から m_cutStandDist 手前・目の高さ)から藁人形の胴を見る
 		target = StationBase(s);
-		eye = XMFLOAT3(m_cutPosXZ[0] + m_stationViewDir.x * m_cutStandDist, m_walkFloorY + m_walkEyeH,
+		eye = XMFLOAT3(m_cutPosXZ[0] + m_stationViewDir.x * m_cutStandDist, CutGroundY() + m_walkEyeH,	// 藁人形と同じ外の地面に立つ(2026-11-30。旧: 家の床 = 16cm 高かった)
 		               m_cutPosXZ[1] + m_stationViewDir.z * m_cutStandDist);
+		// 構えている間の左右の寄り(任意の操作 Q/E・LB/RB。TestCut.cpp)。目も見る所も同じだけ横へ = 向きは変わらず体だけ動く
+		const XMFLOAT3 r = StationRight();
+		eye    = XMFLOAT3(eye.x + r.x * m_cutSide, eye.y, eye.z + r.z * m_cutSide);
+		target = XMFLOAT3(target.x + r.x * m_cutSide, target.y, target.z + r.z * m_cutSide);
 		return;
 	}
 	XMFLOAT3 base = StationBase(s);
-	eye = XMFLOAT3(base.x + m_stationViewDir.x * m_stationCamDist,
-	               base.y + m_stationCamHeight,
+	// 目の高さ = 立つ所の地面 + 体の目線(m_walkEyeH)。2026-11-30 ユーザー: 工位ごとに背丈が変わって慣れない
+	//   (旧: 作業点から m_stationCamHeight 上 = 炉・砥石・水槽で目の高さがばらばらだった)。どの工位も歩く時と同じ矮人の目
+	eye = XMFLOAT3(base.x + m_stationViewDir.x * m_stationCamDist, 0.0f,
 	               base.z + m_stationViewDir.z * m_stationCamDist);
+	eye.y = GroundUnder(eye.x, eye.z) + m_walkEyeH;
 	target = XMFLOAT3(base.x, base.y + m_stationLookLift, base.z);
 }
 
@@ -999,7 +1017,7 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "exitstep %.5f\n",   m_exitStepBack);
 	fprintf(fp, "lookpad %.5f\n",    m_lookPad);
 	// -- 工位(炉/砥石/水槽) --
-	fprintf(fp, "stationcam %.5f %.5f %.5f\n", m_stationCamDist, m_stationCamHeight, m_stationLookLift);
+	fprintf(fp, "stationview %.5f %.5f\n", m_stationCamDist, m_stationLookLift);	// 2026-11-30: 目の高さは体(m_walkEyeH)で決まる = 旧 stationcam の高さは廃止
 	fprintf(fp, "bladelift %.5f %.5f %.5f\n",  m_hearthLift, m_grindLift, m_troughHover);
 	fprintf(fp, "wheel %.5f %.5f %.5f %.5f\n", m_wheel.pedalImpulse, m_wheel.maxSpeed, m_wheel.friction, m_wheel.bladeDrag);
 	fprintf(fp, "grindsens %.6f\n", m_grindSens);
@@ -1081,7 +1099,7 @@ void SceneForge::TuningRefs(std::vector<float*>& out)
 		// -- Station transition --
 		&m_transSpeed, &m_exitStepBack, &m_lookPad,
 		// -- Stations (hearth / grindstone / trough) --
-		&m_stationCamDist, &m_stationCamHeight, &m_stationLookLift,
+		&m_stationCamDist, &m_stationLookLift,
 		&m_hearthLift, &m_grindLift, &m_troughHover,
 		&m_wheel.pedalImpulse, &m_wheel.maxSpeed, &m_wheel.friction, &m_wheel.bladeDrag, &m_grindSens,
 		&m_forging.strikesPerFace, &m_grindViewYaw, &m_forging.grindSecondsPerSide, &m_forging.strikeSpread,
@@ -1177,7 +1195,7 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "transspeed") == 0) sscanf_s(v, "%f", &m_transSpeed);
 		else if (strcmp(key, "exitstep")   == 0) sscanf_s(v, "%f", &m_exitStepBack);
 		else if (strcmp(key, "lookpad")    == 0) sscanf_s(v, "%f", &m_lookPad);
-		else if (strcmp(key, "stationcam") == 0) sscanf_s(v, "%f %f %f", &m_stationCamDist, &m_stationCamHeight, &m_stationLookLift);
+		else if (strcmp(key, "stationview") == 0) sscanf_s(v, "%f %f", &m_stationCamDist, &m_stationLookLift);
 		else if (strcmp(key, "bladelift")  == 0) sscanf_s(v, "%f %f %f", &m_hearthLift, &m_grindLift, &m_troughHover);
 		else if (strcmp(key, "wheel")      == 0) sscanf_s(v, "%f %f %f %f", &m_wheel.pedalImpulse, &m_wheel.maxSpeed, &m_wheel.friction, &m_wheel.bladeDrag);
 		else if (strcmp(key, "grindsens")  == 0) sscanf_s(v, "%f", &m_grindSens);

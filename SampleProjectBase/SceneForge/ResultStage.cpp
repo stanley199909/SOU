@@ -195,7 +195,7 @@ void SceneForge::UpdateResultStage(float tick)
 {
     const float before = m_resultTime;
     m_resultTime += tick;
-    if (m_shake > 0.0f) m_shake = fmaxf(m_shake - tick * SHAKE_DECAY, 0.0f);
+    if (m_state == GAME_RESULT && m_shake > 0.0f) m_shake = fmaxf(m_shake - tick * SHAKE_DECAY, 0.0f);   // in play the play update decays it
 
     // one quill stroke per line as it is written
     const int lines = ResultLineCount();
@@ -222,7 +222,7 @@ void SceneForge::UpdateResultStage(float tick)
         if (GradeLetter() == 'S') Audio::Play(Audio::SE_RESULT_LEGENDARY, LEGENDARY_VOLUME);
         Audio::SetLoop(Audio::BGM_RESULT, RESULT_BGM_VOLUME, 1.0f);
     }
-    UpdateResultShowcase();
+    if (m_state == GAME_RESULT) UpdateResultShowcase();   // the free cutting keeps the sword in the hand (only the card plays on)
 }
 
 //====================================================================

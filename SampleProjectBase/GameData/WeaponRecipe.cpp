@@ -44,7 +44,7 @@ const WeaponRecipe ShortSword = {
         { StepName::Heat,   (const char*)u8"再加熱", (const char*)u8"もう一度、明るい橙色になるまで熱する" },
         { StepName::Quench, (const char*)u8"焼入れ", (const char*)u8"燃える刃を水槽に沈める" },
         // 焼き戻し(2026-10-19 追加): 焼入れした刃は硬いが脆い → 炉の上で軽く温め、刃先の色で止め時を見る(中世の鍛冶の方法)。
-        { StepName::Temper, (const char*)u8"焼き戻し", (const char*)u8"刃を炭の上で動かして温め、刃先全体が麦わら〜茶色になったら{Grab}で取り出す" },
+        { StepName::Temper, (const char*)u8"焼き戻し", (const char*)u8"刃を炭の上で動かして温め、刃先全体が麦わら〜茶色になったら{Interact}で取り出す" },
         // 試し切り(2026-10-21 追加): 鍛えた出来がそのまま斬れ味になる。良い剣ほど少ない太刀で藁人形の胴を両断できる。
         { StepName::TestCut, (const char*)u8"試し切り", (const char*)u8"柄を付けた剣で、並んだ藁人形を一太刀で斬る（{Use}長押しで構えて狙い、離して斬る）" },
     },

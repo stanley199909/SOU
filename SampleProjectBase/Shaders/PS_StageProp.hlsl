@@ -20,7 +20,9 @@ cbuffer PropParam:register(b0){
     float4x4 worldToLocal;
     float4 maps;                            // x has normal map, y has ORM map, z normal map is DirectX convention (green down), w highlight strength 0..1 (next station)
     float4 hotSpot;                         // xyz a hot point on the object (world), w its radius (m). The tongs' jaws held over the coals
-    float4 hotGlow;                         // x how hot it is 0..1 (0 = off)
+    float4 hotGlow;                         // x how hot it is 0..1 (0 = off), y fade-out 0..1 (screen-door: 0 = solid, 1 = gone)
+    float4 clipPlane;                       // the reveal slab (world): xyz unit normal, w the front: pixels with dot(n, p) > w are cut away
+    float4 clipNear;                        // x the back of the slab (dot(n, p) <= x is cut away too), y 1 = the slab is on
 };
 #include "SunShadow.hlsli"
 #include "Lighting.hlsli"
@@ -50,7 +52,23 @@ float4 SampleTriplanar(float3 pos,float3 normal) {
          + baseMap.Sample(samp,coord.xy)*weights.z;
 }
 
+// Screen-door transparency (alpha dither): a fading piece drops more pixels of a 4x4 Bayer pattern as it fades,
+// so it stays an opaque draw (depth write, no sorting). Used for the test-cut pieces fading away (2026-11-30).
+float BayerThreshold(float2 pixel) {
+    static const float BAYER4[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    uint2 q=uint2(pixel)%4;
+    return (BAYER4[q.y*4+q.x]+.5)/16;
+}
+
 float4 main(PS_IN p):SV_TARGET {
+    if(hotGlow.y>0) clip((1-hotGlow.y)-BayerThreshold(p.pos.xy));
+    // Reveal slab (the test-cut dummies growing back, 2026-11-30): only the part between the cut face and a front that
+    // moves outward is drawn, so the lost part appears in its real shape instead of being stretched.
+    if(clipNear.y>.5) {
+        float d=dot(clipPlane.xyz,p.worldPos);
+        clip(clipPlane.w-d);
+        clip(d-clipNear.x);
+    }
     float4 tex=baseMap.Sample(samp,p.uv);
     if(material.x>.5) {
         // Object space (not world space): the projection moves/rotates WITH the prop, so the stones

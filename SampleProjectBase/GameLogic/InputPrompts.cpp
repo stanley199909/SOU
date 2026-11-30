@@ -142,7 +142,6 @@ namespace
 	{
 		{ "{Use}",      Action::Use },
 		{ "{Interact}", Action::Interact },
-		{ "{Grab}",     Action::Grab },
 		{ "{Bellows}",  Action::Bellows },
 		{ "{Pedal}",    Action::Pedal },
 		{ "{GrindPress}", Action::GrindPress },
@@ -150,6 +149,7 @@ namespace
 		{ "{Look}",     AxisPrompt::Look },
 		{ "{Move}",     AxisPrompt::Move },
 		{ "{Hand}",     AxisPrompt::HandVertical },	// 呼び名だけ使う(マウス / 左スティック)
+		{ "{CutAngle}", AxisPrompt::CutAngle },		// 試し切りの刃の角度(A/Dキー / 左スティック)。2026-11-30: 文に A/D を直書きしていた
 	};
 
 	// 動作の呼び名: 1つ目のキー + 残りを括弧で(例 ペダル = 「右クリック(Space)」)。手柄は1つ目のボタンだけ
@@ -165,18 +165,6 @@ namespace
 		if (n == 0) return "?";
 		std::string s = KeyName(keys[0]);
 		if (n > 1) { s += "("; s += KeyName(keys[1]); s += ")"; }
-		return s;
-	}
-
-	std::string Expand(const char* text)
-	{
-		std::string s = text;
-		for (const Token& t : TOKENS)
-		{
-			const std::string name = t.glyph.isAxis ? std::string(Axis(t.glyph.axis).name) : ActionName(t.glyph.action);
-			for (size_t at = s.find(t.tag); at != std::string::npos; at = s.find(t.tag, at + name.size()))
-				s.replace(at, strlen(t.tag), name);
-		}
 		return s;
 	}
 }
@@ -268,14 +256,39 @@ namespace InputPrompts
 		return l ? l->shortName.c_str() : KeyName(keys[0]);
 	}
 
-	const char* Format(const char* text)
+	const std::vector<Piece>& Pieces(const char* text)
 	{
-		if (!text || !strchr(text, '{')) return text;	// 印の無い文はそのまま(ほとんどの文)
-		// 文(リテラルなのでポインタが変わらない)× 機器 ごとに、置き換えた文を1度だけ作って覚える
-		static std::unordered_map<const char*, std::string> cache[2];
-		std::unordered_map<const char*, std::string>& c = cache[(int)s_device];
+		// 文(リテラルなのでポインタが変わらない)× 機器 ごとに、切り分けた結果を1度だけ作って覚える
+		static std::unordered_map<const char*, std::vector<Piece>> cache[2];
+		std::unordered_map<const char*, std::vector<Piece>>& c = cache[(int)s_device];
 		auto it = c.find(text);
-		if (it == c.end()) it = c.emplace(text, Expand(text)).first;
-		return it->second.c_str();
+		if (it != c.end()) return it->second;
+
+		std::vector<Piece> out;
+		std::string run;	// 今たまっている文字
+		auto flushText = [&]() { if (!run.empty()) { Piece p; p.text = run; out.push_back(p); run.clear(); } };
+		for (const char* s = text ? text : ""; *s; )
+		{
+			const Token* hit = nullptr;
+			if (*s == '{')
+				for (const Token& t : TOKENS)
+					if (strncmp(s, t.tag, strlen(t.tag)) == 0) { hit = &t; break; }
+			if (!hit) { run += *s++; continue; }	// 普通の文字(UTF-8 の途中のバイトもそのまま足す = 文字は壊れない)
+
+			Piece p;
+			if (hit->glyph.isAxis && hit->glyph.axis == AxisPrompt::HandVertical)
+			{	// {Hand}: 本体の絵1枚(向きは文の方が言う)
+				p.icons[0] = PointerIcon(AxisPrompt::HandVertical);
+				p.nIcons = p.icons[0] ? 1 : 0;
+			}
+			else
+				p.nIcons = Icons(hit->glyph, p.icons, Piece::MAX_ICONS);
+			for (int i = 0; i < p.nIcons; ++i) if (!p.icons[i]) p.nIcons = 0;	// 欠けた絵が1枚でもあれば文字に戻す
+			if (p.nIcons > 0) { flushText(); out.push_back(p); }
+			else run += hit->glyph.isAxis ? std::string(Axis(hit->glyph.axis).name) : ActionName(hit->glyph.action);	// 絵が無い: 呼び名の文字
+			s += strlen(hit->tag);
+		}
+		flushText();
+		return c.emplace(text, std::move(out)).first->second;
 	}
 }

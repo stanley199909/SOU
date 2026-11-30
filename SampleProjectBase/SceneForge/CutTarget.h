@@ -43,6 +43,7 @@ public:
     {
         Stand,    // the post: only holds the dummy up
         Body,     // straw / sack: what the blade bites into
+        Steel,    // armor plate (the last dummy of the row): costs the blade far more to cut through (SceneForge/TestCut.cpp)
     };
 
     // One part of the dummy: a mesh from the model (meshName) or, if the model is missing, a box.
@@ -82,6 +83,10 @@ public:
         DirectX::XMFLOAT3 through{ 0, 0, 0 }; // the far side
         float entryOffset = 0.0f, stopOffset = 0.0f;   // the same two points as offsets along swingDir from the line of sight (m)
         float depthAlongView = 0.0f;                   // distance from the eye to the surface along the line of sight (m)
+        float area  = 0.0f;   // the cross-section the cut opens through this dummy (m^2, measured on the mesh)
+        bool  steel = false;  // the plane crosses a steel part (armor)
+        float share = 0.0f;   // Strike, cut: the share of the dummy's body (volume) the cut took off
+        bool  severed = false;// Strike, cut: that share reached severShare = cut in two
     };
 
     // The standing dummy sways on its post (2026-10-29, user: "the dummy should react like a real one"):
@@ -105,6 +110,7 @@ public:
         float pushSpeed = 1.6f;     // m/s the blade gives the cut-off part along the swing (x the slash's push scale)
         float sepSpeed  = 0.4f;     // m/s the cut-off part moves away from the cut face
         float woundOpen = 0.35f;    // rad: how far the upper part would tip at full depth (F5; x depth squared)
+        float severShare = 0.2f;    // "cut in two" = a cut takes off at least this share of the body (volume). 2026-11-25 user: 1/4 too hard -> 1/5
         Sway  sway;
     };
     void SetTuning(const Tuning& t) { m_tuning = t; }
@@ -143,6 +149,15 @@ public:
     const PartDef& Part(int i) const { return m_defs[i]; }
     // World bounding box of the standing parts (interaction prompt / range).
     bool WorldBox(DirectX::XMFLOAT3& mn, DirectX::XMFLOAT3& mx) const;
+
+    // Restore (2026-11-30, the free cutting after the result): the fallen pieces fade away (screen-door), then the part
+    // the last cut took off grows back out of the cut face -- in its real shape, revealed between the face and a front
+    // that moves outward (LitRender RevealSlab; 2026-11-30 user: stretching it out looked wrong) -- then the dummy is
+    // whole again (as built). Nothing was cut -> it is whole at once. Restoring() = still fading or growing.
+    void BeginRestore(float fadeSec, float growSec);
+    bool Restoring() const { return m_restore != RestorePhase::None; }
+    // While growing back: the middle of the growing front and the way it moves (world), for the straw it sheds.
+    bool Growing(DirectX::XMFLOAT3& frontW, DirectX::XMFLOAT3& outW) const;
 
     void Update(float dt);
     void Draw(CameraBase* camera, float highlight = 0.0f);   // highlight 0..1 = the "go here next" glow (LitRender)
@@ -207,12 +222,27 @@ private:
     std::vector<PartDef>  m_defs;
     Tuning                m_tuning;
     bool                  m_severed = false;   // the torso has been cut through
+    float                 m_bodyVolume = 0.0f;   // the intact body (straw and sack, not the post / armor), m^3
+    float                 m_lastCutShare = 0.0f; // the share of the body the last Cut took off (its falling side)
     Wound                 m_wound;
     float                 m_gathered = 0.0f;   // the power of every slash that counted so far
     bool                  m_landedNow = false; // TakeLanded: a piece touched the ground ...
     DirectX::XMFLOAT3     m_landedAt{ 0, 0, 0 };   // ... here
     std::vector<Piece>    m_standing;
     std::vector<Debris>   m_debris;
+    // restore (BeginRestore)
+    enum class RestorePhase { None, Fade, Grow };
+    std::vector<Piece>    m_intact;                 // the dummy as built (Build): what a restore ends with
+    std::vector<Piece>    m_regrow;                 // the part the last cut took off, as it was (local): grows back
+    DirectX::XMFLOAT3     m_cutPoint{ 0, 0, 0 };    // the last cut plane (local) ...
+    DirectX::XMFLOAT3     m_cutOut{ 0, 1, 0 };      // ... and its normal out of the stump (toward the part that fell)
+    RestorePhase          m_restore = RestorePhase::None;
+    float                 m_restoreT = 0.0f;        // seconds into the current phase
+    float                 m_restoreFadeSec = 0.0f, m_restoreGrowSec = 0.0f;
+    void                  ResetIntact();            // whole again at once (the pieces as built; nothing fallen)
+    float                 m_regrowExtent = 0.0f;    // how far the lost part reaches out of the cut face along m_cutOut (m, local)
+    DirectX::XMFLOAT3     m_regrowCapC{ 0, 0, 0 };  // the middle of the cut face (local): where the growing front is
+    float                 GrowFront() const;        // the growing front now: distance out of the cut face (m, local)
     DirectX::XMFLOAT3     m_foot{ 0, 0, 0 };
     float                 m_yaw = 0.0f;
     DirectX::XMFLOAT3     m_tilt{ 0, 0, 0 };      // the sway: rotation vector about the foot (rad, world, horizontal)

@@ -357,7 +357,7 @@ void SceneForge::DrawInteractPrompt()
 	}
 	ImDrawList* dl = HudDrawList();
 	if (useOn)  DrawKeyPrompt(dl, useP,  m_promptAlpha,     Action::Interact, m_promptLabel);
-	if (grabOn) DrawKeyPrompt(dl, grabP, m_grabPromptAlpha, Action::Grab,     (const char*)u8"火ばさみで鉄を掴む");
+	if (grabOn) DrawKeyPrompt(dl, grabP, m_grabPromptAlpha, Action::Interact, (const char*)u8"火ばさみで鉄を掴む");	// 2026-11-27: 掴むも E
 }
 
 //--- F4「操作できる範囲」: 互動範囲の箱(①)を線で表示。

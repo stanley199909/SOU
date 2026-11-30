@@ -48,6 +48,7 @@ XMFLOAT3 SceneForge::BodyPosition()
 	if (m_walkMode) return body;
 	XMFLOAT3 eye, target; StationBodyPose(eye, target);
 	body.x = eye.x; body.z = eye.z;
+	body.y = GroundUnder(body.x, body.z);	// 工位の足元(藁人形 = 外の地面)。2026-11-30
 	return body;
 }
 
@@ -274,7 +275,7 @@ XMFLOAT3 SceneForge::HipPoint()
 	XMFLOAT3 r(f.z, 0.0f, -f.x);	// 右(前方を右へ90度)
 	const XMFLOAT3 body = BodyPosition();
 	return XMFLOAT3(body.x - r.x * m_hipOff[0] + f.x * m_hipOff[2],
-	                m_walkFloorY + m_hipOff[1],
+	                body.y + m_hipOff[1],	// 足元から(外では外の地面。2026-11-30)
 	                body.z - r.z * m_hipOff[0] + f.z * m_hipOff[2]);
 }
 

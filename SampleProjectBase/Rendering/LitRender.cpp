@@ -33,9 +33,11 @@ namespace
 		XMFLOAT4X4 worldToLocal;
 		XMFLOAT4   maps;		// x 法線マップ有り, y ORM マップ有り, z 法線マップが DirectX 式, w 次の工位の光(0..1)
 		XMFLOAT4   hotSpot;	// xyz 熱い所(ワールド), w 半径(m)。焼き戻しで炭の上にかざした火钳の口
-		XMFLOAT4   hotGlow;	// x 熱さ 0..1(0 = 無し)
+		XMFLOAT4   hotGlow;	// x 熱さ 0..1(0 = 無し), y 消えていく割合 0..1(スクリーンドア透過)
+		XMFLOAT4   clipPlane;	// 見せる板(ワールド): xyz 法線, w 前の端(これより外は描かない)
+		XMFLOAT4   clipNear;	// x 後ろの端(これ以下も描かない), y 1 = 使う
 	};
-	static_assert(sizeof(PropParams) == 288, "must match cbuffer PropParam in PS_StageProp.hlsl");
+	static_assert(sizeof(PropParams) == 320, "must match cbuffer PropParam in PS_StageProp.hlsl");
 
 	// 画像のパス → 画像(無ければ nullptr)。TextureCache は失敗を覚えないので、パスが nullptr の時は読みに行かない
 	Texture* Optional(const char* path, bool& has)
@@ -98,7 +100,7 @@ namespace LitRender
 
 	// Draw と DrawMesh の共通部分: 行列・光・材質を GPU へ送り、深度/合成を決め、法線/ORM の画像を置く。
 	//   この後は「メッシュごとに基本色を置いて描く」だけが違う
-	static void BeginDraw(FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, const XMFLOAT4& hotSpot, float hot)
+	static void BeginDraw(FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, const XMFLOAT4& hotSpot, float hot, float fadeOut = 0.0f, const RevealSlab* reveal = nullptr)
 	{
 		auto& r = SunStage::Data();
 
@@ -120,7 +122,12 @@ namespace LitRender
 		XMStoreFloat4x4(&p.worldToLocal, XMMatrixTranspose(XMMatrixInverse(nullptr, world)));
 		p.maps     = { hasNormal ? 1.0f : 0.0f, hasOrm ? 1.0f : 0.0f, normalDirectX ? 1.0f : 0.0f, highlight };
 		p.hotSpot  = hotSpot;
-		p.hotGlow  = { hot, 0.0f, 0.0f, 0.0f };
+		p.hotGlow  = { hot, fadeOut, 0.0f, 0.0f };	// y = 消えていく割合(網目状に間引く。PS_StageProp)
+		if (reveal)	// 生え戻る部分: 断面と動く前の端の間だけを描く
+		{
+			p.clipPlane = { reveal->normal.x, reveal->normal.y, reveal->normal.z, reveal->front };
+			p.clipNear  = { reveal->back, 1.0f, 0.0f, 0.0f };
+		}
 		r.propPS.WriteBuffer(0, &p);
 
 		r.vs.Bind();
@@ -155,11 +162,11 @@ namespace LitRender
 		EndDraw();
 	}
 
-	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight)
+	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, float fadeOut, const RevealSlab* reveal)
 	{
 		if (!mesh || !camera || !SunStage::Init()) return;
 		auto& r = SunStage::Data();
-		BeginDraw(world, camera, mat, highlight, XMFLOAT4(0, 0, 0, 0), 0.0f);
+		BeginDraw(world, camera, mat, highlight, XMFLOAT4(0, 0, 0, 0), 0.0f, fadeOut, reveal);
 		r.propPS.SetTexture(0, baseColor);
 		r.propPS.Bind();
 		SunStage::BindShadow();

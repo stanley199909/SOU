@@ -405,6 +405,7 @@ void SceneForge::Init()
 	InitTongsGeometry();		// 火钳モデルの形(口の端・挟む点・輪の向き)を読む(Carry.cpp)
 	CottageRender::Load();
 	LoadTuning();	// 調整値(forge_tuning.txt)を復元
+	LoadBestRecord();	// 最高記録(タイトルに出す)
 	ResetCourseProgress();	// チュートリアルの ✓ は起動の度に空(展示で次の人が来る=保存しない)
 	LoadOptions();			// 玩家の設定(教学アニメの速さ)
 	BuildPropHulls();	// 衝突の凸包: 配置(LoadLayout)と床の高さ(LoadTuning)が決まった後=背丈以下の頂点を選べる
@@ -501,6 +502,7 @@ void SceneForge::ResetRunState()
 	m_door.Reset();			// 裏口の扉は閉じた状態から
 	m_doorPrevAngle = 0.0f;	// (開いたまま新しく始めても「ドン」と鳴らない様に)
 	ResetTestCut();			// 試し切りの藁人形を切る前の姿へ(作り直しは次の更新で)
+	m_cutRecordSevered = 0; m_resultAtCut = false;	// 試し切りの記録と、自由な試し切りも最初へ
 	m_score    = 0;
 	m_forging.Reset();		// 鉄を厚板・無傷・進捗0へ(表面が上に戻る。目標形状も再生成)
 	m_forging.SetHeat(START_HEAT);	// タイトルで打っていた熱い鉄のまま始まる(最初の加熱工程は即完了)
@@ -628,7 +630,7 @@ void SceneForge::AdvanceStep()
 //    (= 工程の時間のうち、何割が「操作」でなく「移動」か が分かる)。
 void SceneForge::TickPlaytestTimer(float dt)
 {
-	if (m_stepIdx < 0 || m_stepIdx >= (int)m_stepTimes.size()) return;	// 完成後(工程の外)は数えない
+	if (m_stepIdx < 0 || m_stepIdx >= (int)m_stepTimes.size() || m_resultAtCut) return;	// 完成後(工程の外・自由な試し切り)は数えない
 	StepTime& t = m_stepTimes[m_stepIdx];
 	t.total += dt;
 	if (m_walkMode || Transitioning()) t.move += dt;
@@ -1084,24 +1086,33 @@ void SceneForge::UpdatePlay(float tick)
 	// ※走動中・走動⇔工位の移動アニメ中に打鉄/加熱/工程FSMが動かないよう条件に含める。
 	bool inputOn = !ToolUiOpen() && !m_fade.IsBusy() && !m_walkMode && !Transitioning();
 
+	// 自由な試し切り(室内の結算から StartFreeCut で来る)。結算の記録の札は同じ時間のまま進み続ける
+	//   (2026-11-30 ユーザー: 試し切りへ行って飛ばすのは室内の剣の演出だけ。札の書き込み・称号・音楽はそのまま)。
+	//   決定 = 札がまだ途中なら最後まで飛ばす / 出揃っていればタイトルへ。斬る操作は下のいつもの試し切りの処理(評価・札は出さない)
+	if (m_resultAtCut)
+	{
+		UpdateResultStage(tick);
+		if (inputOn && InputActions::Pressed(Action::Confirm))
+		{
+			if (m_resultTime < ResultEnd()) SkipResultStage();
+			else { ReturnToTitleFromResult(); return; }
+		}
+	}
+
 	// --- 工位から出る: E。翻面中は出ない(火钳を持ったまま離れない)。ESC は一時停止メニュー専用(2026-10-08)。
 	//   淬火の動画(刃が水に入った後)も取り消せない=出られない。
+	//   2026-11 審査会(キーを減らす。ユーザー決定 11-27): 「掴む」(Q/X)を E に合わせた。鉄がこの工位にあれば、出る時は
+	//   いつも火钳で掴んで持って出る(鉄を置いて離れる遊び方はやめた = この遊びの目的は鍛造。歩き回る自由は要らない)。
+	//   試し切りでは掴まない(柄を付けた剣は手に持っている)
 	const bool quenchLocked = (m_quenchTurn > 0.0f || m_plunge > 0.0f);	// 刃を立て始めたら取り消せない
-	if (inputOn && m_flipPhase == FlipPhase::None && !quenchLocked && InputActions::Pressed(Action::Interact))
+	//   試し切りで構えている間(集中〜斬り終わり)も出ない: E は「右へ寄る」に使う(2026-11-25)
+	const bool cutBusy = (m_station == Station::TestCut && (m_slashPhase != SlashPhase::Idle || m_resultAtCut));	// 自由な試し切り中も出ない(決定でタイトルへ)
+	if (inputOn && m_flipPhase == FlipPhase::None && !quenchLocked && !cutBusy && InputActions::Pressed(Action::Interact))
 	{
 		m_charging = false; m_charge = 0.0f;	// 蓄力中なら破棄(暴発させない)
+		const bool takeIron = (m_workAt == m_station && !m_carrying && m_station != Station::TestCut);
 		BeginExitStation();
-		return;
-	}
-	// --- 工位から鉄を掴んで出る: Q/X。E と同じ条件で出て、出終わったら続けて火钳で掴む(UpdateModeTrans)。
-	//   鉄匠は鉄を置いて離れてから取りに戻らない=火钳で掴んだまま出る。「E で出る → 鉄を見て Q」の2手を1手に(2026-10-17 ユーザー決定)。
-	//   試し切りでは使わない(柄を付けた剣を火ばさみで掴む事は無い。離れるのは E)
-	if (inputOn && m_flipPhase == FlipPhase::None && !quenchLocked && InputActions::Pressed(Action::Grab)
-	    && m_workAt == m_station && !m_carrying && m_station != Station::TestCut)
-	{
-		m_charging = false; m_charge = 0.0f;
-		BeginExitStation();
-		m_gripAfterExit = Transitioning();	// 出始めた時だけ(既に過渡中で出られなかった時は掴まない)
+		m_gripAfterExit = takeIron && Transitioning();	// 出始めた時だけ(既に過渡中で出られなかった時は掴まない)
 		return;
 	}
 
@@ -1316,10 +1327,11 @@ float SceneForge::HammerSwingAmplitude() const
 	return sqrtf(x * x + v * v);
 }
 
-void SceneForge::StartReboundHaptics()
+void SceneForge::StartReboundHaptics(float delaySec)
 {
 	m_reboundRef    = HammerSwingAmplitude();	// 打った瞬間 = 一番大きい揺れ = 1
 	m_reboundActive = m_reboundRef > 0.0f;
+	m_reboundStartAt = m_time + delaySec;	// 当たる震動(②)が終わってから鳴らす
 }
 
 //--- ③ 跳ね返りの震動。画面の鎚と同じばね(HammerPhysics)から毎フレーム作る:
@@ -1329,6 +1341,7 @@ void SceneForge::UpdateReboundHaptics()
 {
 	if (!m_reboundActive) return;
 	if (m_charging) { m_reboundActive = false; return; }	// 次を溜め始めた = 手で押さえた
+	if (m_time < m_reboundStartAt) return;	// まだ「当たる」の震動の最中(2026-11 審査会: 跳ね返りは打撃の本体の後から)
 	const float amp = HammerSwingAmplitude();
 	const float env = amp / m_reboundRef;	// 1(打った瞬間)→ 0
 	if (env < REBOUND_END) { m_reboundActive = false; return; }
@@ -1448,7 +1461,7 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 	//   (上の震動の m_reboundHardness と同じ考え。ここでは錘の動きそのものが変わる)
 	m_hammer.Rebound(cold ? m_hammer.restitutionCold
 	                      : Lerp::Linear(m_hammer.restitutionCold, m_hammer.restitutionHot, IronSoftness(heat)));
-	StartReboundHaptics();
+	StartReboundHaptics(cold ? RUMBLE_COLD_HIT_SEC : RUMBLE_STRIKE_SEC);	// 跳ね返りは「当たる」の震動が終わってから(重ねると打撃の芯がぼける。2026-11 審査会)
 
 	// 評価: KCD式に「指示せず、誤りだけ知らせる」。負向フィードバックは日本語(主人公の独白)。
 	//   過熱/冷打/完成済みの区域を叩く=誤り→独白で知らせるだけ(罰は無し=誰でも最後まで遊べる)。
@@ -2139,22 +2152,32 @@ void SceneForge::SetLetterbox(float t01)
 	m_letterbox = Lerp::SmoothStep(t01 < 0.0f ? 0.0f : (t01 > 1.0f ? 1.0f : t01));
 }
 
-//--- 結果: 演出を進める。決定 = 演出中なら最後まで飛ばす / 終わっていればタイトルへ戻る
+//--- 結果: 演出を進める。決定 = 演出中なら最後まで飛ばす / 終わっていればタイトルへ戻る。
+//    使う(左クリック / RT)= いつでも(演出の途中でも)藁人形の前へ行って自由に試し切り(2026-11-30 ユーザー: 演出を見ない人もすぐ斬れる)
 void SceneForge::UpdateResult(float tick)
 {
 	UpdateResultStage(tick);
-	if (InputActions::Pressed(Action::Confirm) && !m_fade.IsBusy())
+	if (m_fade.IsBusy()) return;
+	if (InputActions::Pressed(Action::Use)) { StartFreeCut(); return; }
+	if (InputActions::Pressed(Action::Confirm))
 	{
 		if (m_resultTime < ResultEnd()) { SkipResultStage(); return; }
-		Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
-		m_fade.Transition([this] {
-			m_state = GAME_TITLE;
-			ResetTitleStage();	// 金床の上を「新しい熱い鉄」に戻す(完成した剣は片付ける)
-			ResetCourseProgress();	// 通常モードを最後まで遊んだ=この人は終わり → 次の人の為にチュートリアルの ✓ を消す
-			Audio::Stop(Audio::BGM_RESULT);				// 結果BGMを止める
-			Audio::PlayLoop(Audio::BGM_TITLE, TITLE_BGM_VOLUME);	// タイトルBGMを再開
-		});
+		ReturnToTitleFromResult();
 	}
+}
+
+//--- 結算 → タイトル(決定)。室内の結算と、その後の自由な試し切り(StartFreeCut)の共通。
+void SceneForge::ReturnToTitleFromResult()
+{
+	Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
+	m_fade.Transition([this] {
+		m_state = GAME_TITLE;
+		m_resultAtCut = false;
+		ResetTitleStage();	// 金床の上を「新しい熱い鉄」に戻す(完成した剣は片付ける)
+		ResetCourseProgress();	// 通常モードを最後まで遊んだ=この人は終わり → 次の人の為にチュートリアルの ✓ を消す
+		Audio::Stop(Audio::BGM_RESULT);				// 結果BGMを止める
+		Audio::PlayLoop(Audio::BGM_TITLE, TITLE_BGM_VOLUME);	// タイトルBGMを再開
+	});
 }
 
 //====================================================================
@@ -2464,7 +2487,10 @@ void SceneForge::Update(float tick)
 			BuildCollisionWorld();					// 道具の凸包/壁線/扉を今の配置でワールドへ(Collision.cpp)
 			const XMFLOAT3 before = m_player.GetPosition();
 			m_player.Update(tick, m_collision);		// WASDで一人称移動+道具/壁から押し出す(壁に沿って滑る)
-			const XMFLOAT3 after = m_player.GetPosition();
+			XMFLOAT3 after = m_player.GetPosition();
+			// 足の高さを今いる所の地面へ(家の中 = 床 / 外 = 外の地面)。段差は少しの時間で追い付く = 敷居で目が跳ねない
+			after.y = Lerp::Damp(after.y, GroundUnder(after.x, after.z), FOOT_FOLLOW_RATE, tick);
+			m_player.Init(after, m_player.GetYaw());	// Init = 位置と向きを置き直すだけ(他の状態は持たない)
 			const float walked = sqrtf((after.x - before.x) * (after.x - before.x) + (after.z - before.z) * (after.z - before.z));
 			UpdateCarryBob(tick, walked);			// 実際に進んだ距離で揺らす(壁に当たって止まれば揺れも止まる)
 			UpdateFootsteps(walked);				// 〃 足音(Carry.cpp)
@@ -2472,8 +2498,9 @@ void SceneForge::Update(float tick)
 			// 互動: ①範囲 ②視線 の両方が true の物件だけ E が効く(Interaction.cpp)。
 			//   金床=工位へ移動 / 火钳=取って工位へ移動→翻面。退出(工位→走動)は UpdatePlay 側で E。
 			if (m_player.WantInteract() && m_focus >= 0) DoInteract(INTERACTABLES[m_focus]);
-			// 鉄を掴むのは別のキー(Q/X)。鉄は工位の上にあるので、同じキーだと「工位に入る」つもりで掴んでしまう(試遊 10-15)
-			else if (m_grabFocus >= 0 && InputActions::Pressed(Action::Grab)) DoInteract(INTERACTABLES[m_grabFocus]);
+			// 鉄だけを見ている時(工位の外に鉄が置いてある時)も E で掴む(2026-11-27: 「掴む」は E に合わせた。工位を出る時は
+			//   いつも鉄を持って出るので、鉄が工位の外に一人で置かれる事は殆ど無い)
+			else if (m_player.WantInteract() && m_grabFocus >= 0) DoInteract(INTERACTABLES[m_grabFocus]);
 		}
 		else if (m_flipPhase != FlipPhase::None)
 		{

@@ -288,18 +288,74 @@ void DrawOutlinedText(ImDrawList* dl, ImFont* f, float textPx, float x, float y,
 	dl->AddText(f, textPx, ImVec2(x, y), col, text);
 }
 
-//--- 1行の字幕を画面中央に(主人公の独白・翻面の状況説明・過熱の警告)
+//--- 文の中のキー名を絵で出す1行(2026-11-30。検索: "inline button prompts")。
+//    {Use} 等の印をその場でボタンの絵に置き換え、文字と絵を左から並べる。印の無い文は普通の縁取り文字と同じ。
+//    絵は文字より少し大きく、文字の行の中心に合わせる(字の高さだと小さくて読めない)。
+namespace
+{
+	const float PROMPT_ICON_SCALE = 1.25f;	// 絵の大きさ = 文字の高さ × これ
+	const float PROMPT_ICON_PAD   = 0.08f;	// 絵の左右の余白 = 文字の高さ × これ
+	const float PROMPT_SHADOW_PX  = 2.0f;	// 絵の影のずれ(px)。下の列の操作説明と同じ
+
+	bool HasPromptTokens(const char* text) { return text && strchr(text, '{'); }	// 印の無い文(動的な文字列も含む)は切り分けない
+}
+
+ImVec2 MeasurePromptLine(ImFont* f, float px, const char* text)
+{
+	const float lineH = f->CalcTextSizeA(px, FLT_MAX, 0.0f, "A").y;
+	if (!HasPromptTokens(text)) return f->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+	float w = 0.0f;
+	for (const InputPrompts::Piece& p : InputPrompts::Pieces(text))
+		w += p.nIcons > 0 ? (px * PROMPT_ICON_SCALE * p.nIcons + px * PROMPT_ICON_PAD * 2.0f)
+		                  : f->CalcTextSizeA(px, FLT_MAX, 0.0f, p.text.c_str()).x;
+	return ImVec2(w, lineH);
+}
+
+void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text)
+{
+	if (!HasPromptTokens(text)) { DrawOutlinedText(dl, f, px, x, y, col, text); return; }
+	const float lineH = f->CalcTextSizeA(px, FLT_MAX, 0.0f, "A").y;
+	const float icon  = px * PROMPT_ICON_SCALE;
+	const int   a     = (int)((col >> IM_COL32_A_SHIFT) & 0xFF);
+	const float cy    = y + lineH * 0.5f;
+	for (const InputPrompts::Piece& p : InputPrompts::Pieces(text))
+	{
+		if (p.nIcons == 0)
+		{
+			DrawOutlinedText(dl, f, px, x, y, col, p.text.c_str());
+			x += f->CalcTextSizeA(px, FLT_MAX, 0.0f, p.text.c_str()).x;
+			continue;
+		}
+		x += px * PROMPT_ICON_PAD;
+		for (int k = 0; k < p.nIcons; ++k)
+		{
+			std::shared_ptr<Texture> tex = TextureCache::Get((std::string(p.icons[k]) + ".png").c_str());
+			if (tex && tex->GetResource())
+			{
+				ImTextureID id = (ImTextureID)tex->GetResource();
+				const ImVec2 p0(x, cy - icon * 0.5f), p1(x + icon, cy + icon * 0.5f);
+				dl->AddImage(id, ImVec2(p0.x + PROMPT_SHADOW_PX, p0.y + PROMPT_SHADOW_PX), ImVec2(p1.x + PROMPT_SHADOW_PX, p1.y + PROMPT_SHADOW_PX),
+				             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(0, 0, 0, (int)(a * 0.7f)));	// 影(明るい背景でも沈まない)
+				dl->AddImage(id, p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, a));
+			}
+			x += icon;
+		}
+		x += px * PROMPT_ICON_PAD;
+	}
+}
+
+//--- 1行の字幕を画面中央に(主人公の独白・翻面の状況説明・過熱の警告・一言の目標)。{Use} 等の印はボタンの絵になる
 static void DrawSubtitle(const char* text, float cyRatio, float textPx, ImFont* font, ImU32 col)
 {
 	if (!text || !text[0]) return;
 	ImDrawList* dl = HudDrawList();
 	const ImVec2 disp = ImGui::GetIO().DisplaySize;
 	ImFont* f = (font == DebugUI::FontJP()) ? DebugUI::FontJPFor(textPx) : (font ? font : ImGui::GetFont());
-	const ImVec2 ts = f->CalcTextSizeA(textPx, FLT_MAX, 0.0f, text);
+	const ImVec2 ts = MeasurePromptLine(f, textPx, text);
 	const float a01 = ((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;	// 字の淡出に箱も合わせる
 	const ImVec2 tp((disp.x - ts.x) * 0.5f, disp.y * cyRatio - ts.y * 0.5f);
 	DrawSubtitleBox(dl, tp.x, tp.y, tp.x + ts.x, tp.y + ts.y, textPx, a01);
-	DrawOutlinedText(dl, f, textPx, tp.x, tp.y, col, text);
+	DrawPromptLine(dl, f, textPx, tp.x, tp.y, col, text);
 }
 
 //--- 操作説明を1行に並べる: [アイコン…] 一言 　[アイコン…] 一言 …(画面中央揃え)。
@@ -327,6 +383,8 @@ void SceneForge::DrawKeyHints(const KeyHint* hints, int count, float yRatio, flo
 	const char* icons[MAX_HINTS][KeyHint::MAX_ICONS] = {};
 	int nIcons[MAX_HINTS] = {};
 	if (count > MAX_HINTS) count = MAX_HINTS;
+	// 説明が空の項目は、次の項目と一組で一つの説明を共有する(例: LB と RB で「左右に寄る」)。2026-11-30: 空のまま描くと LB だけ浮いて見えた
+	auto JoinsNext = [&](int h) { return hints[h].label[0] == '\0' && h + 1 < count; };
 	for (int h = 0; h < count; ++h)
 		nIcons[h] = InputPrompts::Icons(hints[h].glyph, icons[h], KeyHint::MAX_ICONS);
 
@@ -336,6 +394,7 @@ void SceneForge::DrawKeyHints(const KeyHint* hints, int count, float yRatio, flo
 	{
 		const int ni = nIcons[h];
 		total += icon * ni + disp.y * ICON_GAP_RATIO * (ni - 1) + disp.y * LABEL_GAP_RATIO;
+		if (JoinsNext(h)) { total += disp.y * ICON_GAP_RATIO - disp.y * LABEL_GAP_RATIO; continue; }	// 説明の無いアイコン = 次の説明と一組(LB/RB 左右に寄る)
 		total += jp->CalcTextSizeA(px, FLT_MAX, 0.0f, hints[h].label).x;
 		if (h + 1 < count) total += disp.y * HINT_GAP_RATIO;
 	}
@@ -360,6 +419,7 @@ void SceneForge::DrawKeyHints(const KeyHint* hints, int count, float yRatio, flo
 			}
 			x += icon;
 		}
+		if (JoinsNext(h)) { x += disp.y * ICON_GAP_RATIO; continue; }	// 次のアイコンのすぐ横へ(説明は次の物が二つ分を言う)
 		x += disp.y * LABEL_GAP_RATIO;
 		ImVec2 ts = jp->CalcTextSizeA(px, FLT_MAX, 0.0f, hints[h].label);
 		ImVec2 tp(x, cy - ts.y * 0.5f);
@@ -633,6 +693,18 @@ void SceneForge::DrawTitleLogo(float alpha)
 	float subY = y + logoPx + disp.y * SUB_GAP_RATIO;
 	dl->AddText(body, disp.y * SUB_H_RATIO, ImVec2(x, subY), IM_COL32(230, 215, 195, (int)(235 * alpha)),
 	            "A  T I M I N G   B L A C K S M I T H");
+
+	// 最高記録(2026-11 審査会: もう一度遊ぶ理由)。一度も最後まで遊んでいなければ出さない
+	if (m_bestGrade != 0)
+	{
+		const float REC_H_RATIO   = 0.026f;	// 文字の高さ
+		const float REC_GAP_RATIO = 0.03f;	// 副題との間
+		const float px = disp.y * REC_H_RATIO;
+		ImFont* jp = DebugUI::FontJPFor(px);
+		char buf[96];
+		sprintf_s(buf, sizeof(buf), (const char*)u8"最高記録　出来 %c ・ 両断 %d/%d", m_bestGrade, m_bestSevered, CUT_DUMMY_COUNT);
+		DrawOutlinedText(dl, jp, px, x, subY + disp.y * (SUB_H_RATIO + REC_GAP_RATIO), IM_COL32(240, 225, 200, (int)(230 * alpha)), buf);
+	}
 }
 
 void SceneForge::DrawTitleUI()
@@ -765,24 +837,27 @@ void SceneForge::DrawPlayUI()
 	ImFont* jp = DebugUI::FontJP();	// 指引 UI の日本語(游明朝)
 
 	DrawCutLine();	// 試し切りで集中している間: 準心を通る刃の線(角度の見本。TestCut.cpp)
+	// 自由な試し切り(室内の結算の後): 温度・工程・案内は出さない(工程は終わった。下の列の操作ガイドだけ)
+	const bool resultHere = m_resultAtCut;
+	if (resultHere) DrawResultUI();	// 室内の結算の札が同じ時間で続いている(試し切りへ来ても札は消えない)
 	// 温度ゲージ
-	if (ShowHeatGauge() && m_slashPhase != SlashPhase::Focus)	// マイスター: 出さない(温度は鉄の色で読む = KCD2 と同じ)/ 試し切りで集中している間も出さない
+	if (!resultHere && ShowHeatGauge() && m_slashPhase != SlashPhase::Focus)	// マイスター: 出さない(温度は鉄の色で読む = KCD2 と同じ)/ 試し切りで集中している間も出さない
 	{
 		if (Tempering()) DrawTemperChart();	// 焼き戻し: 温度でなく色で判断する工程=温度ゲージの代わりに色見本
 		else            DrawHeatGauge();
 	}
 
 	// 工程リスト(左)と、走動中に次に向かう点の目印(3D の上)
-	DrawStepTracker();
-	DrawObjectiveMarker();
+	if (!resultHere) DrawStepTracker();
+	if (!resultHere) DrawObjectiveMarker();
 
 	// 案内文(宏観チュートリアル=「今何をするか」)。工程と状況で変わる(UpdateGuide)。
 	//   基本の文言は配方(GameData/WeaponRecipe)が持つ=換武器で自動的に差し替わる。
 	//   文が変わった瞬間は淡入+少し下から浮かせる=「変わった」ことに気付かせる(読み落とし防止)。
-	if (ShowGoalLine())	// マイスター: 出さない(工程リストの Tab と▼の目印だけ)
+	if (!resultHere && ShowGoalLine())	// マイスター: 出さない(工程リストの Tab と▼の目印だけ)
 	{
 		const char* text = (m_guideText && m_guideText[0]) ? m_guideText : CurrentStep().instruction;
-		text = InputPrompts::Format(text);	// {Flip} 等 → 今の機器の呼び名(「Fキー」/「Yボタン」)
+		// {Flip} 等の印はそのまま渡す = DrawSubtitle が今の機器のボタンの絵にする(2026-11-30。旧: 呼び名の文字に置き換えていた)
 		const float FADE_IN_SEC   = 0.6f;	// 淡入にかける秒
 		const float RISE_RATIO    = 0.015f;	// 淡入中に浮き上がる量(画面高さ比)
 		const float TEXT_SCALE    = 0.85f;	// 游明朝の焼き寸(30px)に対する倍率。下の列に収まる大きさ
@@ -838,28 +913,24 @@ void SceneForge::DrawPlayUI()
 		{ AxisPrompt::Move,       (const char*)u8"移動" },
 		{ AxisPrompt::Look,       (const char*)u8"見回す" },
 		{ Action::Interact,       (const char*)u8"使う" },
-		{ Action::Grab,           (const char*)u8"掴む" },
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint ANVIL_HINTS[] = {
 		{ AxisPrompt::Aim,        (const char*)u8"狙う" },
 		{ Action::Use,            (const char*)u8"長押し：ハンマー" },
 		{ Action::Flip,           (const char*)u8"長押し：裏返す" },
-		{ Action::Grab,           (const char*)u8"掴んで運ぶ" },
-		{ Action::Interact,       (const char*)u8"離れる" },
+		{ Action::Interact,       (const char*)u8"掴んで運ぶ" },	// 2026-11-27: E は鉄を火钳で掴んで持って出る(「掴む」キーは無くした)
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint HEARTH_HINTS[] = {
 		{ Action::Bellows,        (const char*)u8"長押し：ふいごで風を送る" },
-		{ Action::Grab,           (const char*)u8"掴んで出す" },
-		{ Action::Interact,       (const char*)u8"離れる" },
+		{ Action::Interact,       (const char*)u8"掴んで出す" },	// 2026-11-27: E は鉄を火钳で掴んで持って出る(「掴む」キーは無くした)
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint TEMPER_HINTS[] = {	// 同じ炉の工位でも、焼き戻しの工程は刃を炭の上で動かす
 		{ AxisPrompt::HandHorizontal, (const char*)u8"左右：炭の上で刃を動かす" },
 		{ Action::Bellows,        (const char*)u8"長押し：ふいご(速く色が進む)" },
-		{ Action::Grab,           (const char*)u8"掴んで出す" },
-		{ Action::Interact,       (const char*)u8"離れる" },
+		{ Action::Interact,       (const char*)u8"掴んで出す" },	// 2026-11-27: E は鉄を火钳で掴んで持って出る(「掴む」キーは無くした)
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint GRIND_HINTS[] = {
@@ -867,14 +938,12 @@ void SceneForge::DrawPlayUI()
 		{ Action::GrindPress,         (const char*)u8"長押し：刃を当てる" },
 		{ AxisPrompt::HandHorizontal, (const char*)u8"左右：滑らせる" },
 		{ Action::Flip,           (const char*)u8"長押し：裏返す" },
-		{ Action::Grab,           (const char*)u8"掴んで運ぶ" },
-		{ Action::Interact,       (const char*)u8"離れる" },
+		{ Action::Interact,       (const char*)u8"掴んで運ぶ" },	// 2026-11-27: E は鉄を火钳で掴んで持って出る(「掴む」キーは無くした)
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint TROUGH_HINTS[] = {
 		{ Action::Use,            (const char*)u8"水に沈める" },
-		{ Action::Grab,           (const char*)u8"掴んで運ぶ" },
-		{ Action::Interact,       (const char*)u8"離れる" },
+		{ Action::Interact,       (const char*)u8"掴んで運ぶ" },	// 2026-11-27: E は鉄を火钳で掴んで持って出る(「掴む」キーは無くした)
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
 	static const KeyHint TESTCUT_HINTS[] = {	// 試し切り: 脚は固定。使うを押している間 = 集中(振りかぶり・世界が遅くなる)
@@ -883,9 +952,21 @@ void SceneForge::DrawPlayUI()
 		{ Action::Interact,       (const char*)u8"離れる" },
 		{ Action::Peek,           (const char*)u8"工程" },
 	};
+	static const KeyHint RESULT_CUT_HINTS[] = {	// 自由な試し切り(室内の結算の後。記録は変わらない)/ 決定でタイトルへ
+		{ AxisPrompt::Look,       (const char*)u8"狙う" },
+		{ Action::Use,            (const char*)u8"長押し：構える" },
+		{ Action::Confirm,        (const char*)u8"タイトルへ" },
+	};
+	static const KeyHint RESULT_CUT_SKIP_HINTS[] = {	// 〃 記録の札がまだ書かれている間: 決定 = 札を最後まで飛ばす
+		{ AxisPrompt::Look,       (const char*)u8"狙う" },
+		{ Action::Use,            (const char*)u8"長押し：構える" },
+		{ Action::Confirm,        (const char*)u8"スキップ" },
+	};
 	static const KeyHint FOCUS_HINTS[] = {	// 試し切りで集中している間(使うを押している): 狙い、刃の角度を回し、離して一太刀
 		{ AxisPrompt::Look,       (const char*)u8"狙う" },
 		{ AxisPrompt::CutAngle,   (const char*)u8"刃の角度" },
+		{ Action::SideLeft,       (const char*)u8"" },	// 説明なし = 次の RB と一組
+		{ Action::SideRight,      (const char*)u8"左右に寄る（任意）" },
 		{ Action::Use,            (const char*)u8"離す：斬る" },
 	};
 	static const KeyHint QUENCH_STIR_HINTS[] = {
@@ -903,7 +984,14 @@ void SceneForge::DrawPlayUI()
 			break;
 		case Station::Grindstone: hints = GRIND_HINTS;  nHints = _countof(GRIND_HINTS);  break;
 		case Station::Trough:     hints = TROUGH_HINTS; nHints = _countof(TROUGH_HINTS); break;
-		case Station::TestCut:    { const bool focus = (m_slashPhase == SlashPhase::Focus); hints = focus ? FOCUS_HINTS : TESTCUT_HINTS; nHints = focus ? (int)_countof(FOCUS_HINTS) : (int)_countof(TESTCUT_HINTS); } break;
+		case Station::TestCut:    {
+			const bool focus = (m_slashPhase == SlashPhase::Focus);
+			const bool cardWriting = resultHere && m_resultTime < ResultEnd();	// 札がまだ途中 = 決定は「スキップ」
+			if (focus)            { hints = FOCUS_HINTS;           nHints = _countof(FOCUS_HINTS); }
+			else if (cardWriting) { hints = RESULT_CUT_SKIP_HINTS; nHints = _countof(RESULT_CUT_SKIP_HINTS); }
+			else if (resultHere)  { hints = RESULT_CUT_HINTS;      nHints = _countof(RESULT_CUT_HINTS); }
+			else                  { hints = TESTCUT_HINTS;         nHints = _countof(TESTCUT_HINTS); }
+		} break;
 		}
 		if (QuenchStirring()) { hints = QUENCH_STIR_HINTS; nHints = _countof(QUENCH_STIR_HINTS); }	// 淬火中: 離れられない=揺するだけ
 	}
@@ -1641,7 +1729,7 @@ void SceneForge::DrawResultUI()
 				case StepName::Quench: letter = LetterOf(QuenchScore()); break;
 				case StepName::Temper: letter = LetterOf(TemperScore()); break;
 				case StepName::TestCut:
-					{ sprintf_s(rbuf, sizeof(rbuf), (const char*)u8"両断 %d/%d", CutSeveredCount(), CUT_DUMMY_COUNT); rFont = jp; }	// 何体斬れたか(2026-11 審査会)
+					{ sprintf_s(rbuf, sizeof(rbuf), (const char*)u8"両断 %d/%d", m_cutRecordSevered, CUT_DUMMY_COUNT); rFont = jp; }	// 何体斬れたか(2026-11 審査会)。記録 = 本番の一太刀
 					break;
 				default: break;
 				}
@@ -1699,6 +1787,10 @@ void SceneForge::DrawResultUI()
 		}
 	}
 
+	// 自由な試し切り(StartFreeCut)では、ここまで = 記録の札と称号だけを試し切りの画面に重ねる(2026-11-30 ユーザー:
+	//   札は同じ時間で流れ続ける)。黒からの淡入・剣を回す案内・操作ガイド・クレジットは室内の演出の物
+	if (m_state != GAME_RESULT) return;
+
 	// --- 黒からの淡入(最初だけ) ---
 	const float fade = 1.0f - clamp01(t / RESULT_FADE_SEC);
 	if (fade > 0.0f) dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(255 * fade)));
@@ -1715,9 +1807,20 @@ void SceneForge::DrawResultUI()
 		DrawOutlinedText(dl, hf, hpx, disp.x * HINT_X - hw * 0.5f, disp.y * HINT_Y, IM_COL32(240, 228, 205, 220), hint);
 	}
 
-	const float PROMPT_Y = 0.86f, PROMPT_SCALE = 0.80f;
-	if (t >= ResultEnd())
-		CenterTextWithIcons("PRESS  ", Action::Confirm, "  TO  RETURN", PROMPT_Y, PROMPT_SCALE, IM_COL32(240, 228, 205, 230), body);	// 暗い背景の上=影あり
+	// 操作ガイド: 演出の最初から出す(2026-11-30 ユーザー: 演出を見たくない人はすぐ試し切りへ行ける)。
+	//   使う = 藁人形の前で自由に試し切り / 決定 = 演出中は飛ばす、終わったらタイトルへ。黒からの淡入と一緒に現れる
+	const float HINTS_Y = 0.86f;	// 画面の高さ比。下端のクレジット(0.90〜0.95)に重ならない所
+	static const KeyHint RESULT_SHOW_HINTS[] = {
+		{ Action::Use,     (const char*)u8"試し切りへ" },
+		{ Action::Confirm, (const char*)u8"スキップ" },
+	};
+	static const KeyHint RESULT_DONE_HINTS[] = {
+		{ Action::Use,     (const char*)u8"試し切りへ" },
+		{ Action::Confirm, (const char*)u8"タイトルへ" },
+	};
+	const bool done = (t >= ResultEnd());
+	DrawKeyHints(done ? RESULT_DONE_HINTS : RESULT_SHOW_HINTS, done ? (int)_countof(RESULT_DONE_HINTS) : (int)_countof(RESULT_SHOW_HINTS),
+	             HINTS_Y, 1.0f - fade);
 	// 素材のクレジット(CC BY は作者名の表示が使用条件。一覧は CREDITS.txt)。目立たない様に画面下端に小さく
 	const float CREDIT_Y = 0.95f, CREDIT_SCALE = 0.45f, CREDIT_LINE_GAP = 0.025f;	// 行の間隔(下から 音 / 音楽 / モデル)
 	const ImU32 CREDIT_COL = IM_COL32(200, 190, 170, 170);
@@ -2724,6 +2827,24 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SeparatorText((const char*)u8"試し切り");
 	ImGui::SliderFloat((const char*)u8"傷の開き", &m_cutParams.woundOpen, 0.05f, 0.80f, "%.2f rad");	// 切れかかった時に上半分が傾く角度(大=大きく開く)
 	ImGui::SliderFloat((const char*)u8"集中している間の世界の速さ", &m_focusTimeScale, 0.05f, 1.0f, "%.2f");	// 小 = 遅い(刃と視点は実時間)
+	ImGui::TextDisabled((const char*)u8"前の一太刀: 使った %.1f / 予算 %.1f（藁人形何体分）", m_lastCutCost, m_lastCutBudget);
+	{
+		// 各藁人形に何が起きたか(手前から 1..4)。両断 = 胴を通った / 胴以外 = 頭や柱だけ(両断にならない)
+		auto why = [](CutWhy w) -> const char* {
+			switch (w)
+			{
+			case CutWhy::OutOfReach: return (const char*)u8"届かない";
+			case CutWhy::Missed:     return (const char*)u8"外れ";
+			case CutWhy::Crossed:    return (const char*)u8"刃が届く";
+			case CutWhy::Severed:    return (const char*)u8"両断";
+			case CutWhy::Chipped:    return (const char*)u8"斬ったが 1/5 未満";
+			case CutWhy::Stuck:      return (const char*)u8"止まった";
+			case CutWhy::NotReached: return (const char*)u8"手前で止まった";
+			default:                 return "-";
+			}
+		};
+		for (int i = 0; i < CUT_DUMMY_COUNT; ++i) ImGui::TextDisabled((const char*)u8"  %d: %s（斬り落とし %.0f%%）", i + 1, why(m_lastCutWhy[i]), m_lastCutShare[i] * 100.0f);
+	}
 	ImGui::SliderFloat((const char*)u8"ヒットストップ：斬り抜けた時", &m_cutHitstopCut, 0.0f, 0.4f, "%.2f 秒");	// 当たった瞬間に全てが止まる長さ
 	ImGui::SliderFloat((const char*)u8"ヒットストップ：止まった時", &m_cutHitstopStuck, 0.0f, 0.4f, "%.2f 秒");
 	ImGui::SliderFloat((const char*)u8"刃が止まる秒", &m_cutStuckSec, 0.1f, 1.5f, "%.2f");

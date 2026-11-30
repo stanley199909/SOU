@@ -67,6 +67,7 @@ public:
 	bool  m_clearDecided = false;				// クリアが確定した(最後の工程の取り消せない演出に入った)。true の間 HUD を全部消す
 	void  SetLetterbox(float t01);				// 終幕: 上下の黒帯が入る進み 0..1(同上)
 	bool  IsLastStep() const;					// 今の工程が配方の最後か(終幕=黒帯の演出は最後の工程だけ)
+	void  BeginCutResult();						// 試し切りの一太刀と札の後(最後の工程): 記録を書き、幕の裏で室内の結算へ(TestCutStep。TestCut.cpp)
 	void  EndQuenchPose();						// 焼入れが最後の工程でない時: 水に沈めた姿勢を解いて水槽の上に戻す(次の工程へ持ち出せる様に)
 	bool  TemperTakenOut();						// 焼き戻しを始めた刃を火ばさみで取り出した(TemperStep の完了条件)
 	bool  TestCutSevered() const { return m_cutSevered; }	// 試し切り: 藁人形の胴を両断した(TestCutStep の完了条件)
@@ -257,7 +258,6 @@ private:
 	DirectX::XMFLOAT3 m_grindSparkOff = { 0.0f, 0.0f, 0.0f };	// grind sparks: offset from the wheel's contact point (m): beyond the wheel / along the axle / up. F5
 	DirectX::XMFLOAT3 m_stationViewDir = { 0, 0, -1 };	// 工位(金床以外)の視点方向=入った時に玩家が居た側(水平単位)
 	float m_stationCamDist   = 1.00f;				// 工位カメラ: 作業点から手前へ離れる水平距離
-	float m_stationCamHeight = 0.75f;				// 工位カメラ: 作業点からの目の高さ
 	float m_stationLookLift  = 0.00f;				// 工位カメラ: 注視点の高さ補正
 	float m_hearthLift  = 0.04f;					// 炉: 炭床の上に刃を置く高さ(差し込んだ切っ先の高さ)
 	// 炉は炭床に平らに、斜めに寝かせる(先端は炭床の奥、掴んだ端は炉口から斜め手前へはみ出す。ユーザー指定 2026-10-05)。
@@ -580,7 +580,9 @@ private:
 	bool   m_walkMode   = false;		// true=走動モード / false=工位(鍛造)モード。E互動で工位へ入る
 	float  m_walkPitch  = 0.0f;			// 走動カメラの上下(pitch)累積。左右(yaw)は m_player が持つ
 	float  m_walkFloorY = 0.0f; // Stage floor elevation, loaded from forge_tuning.txt.
-	float  m_walkEyeH   = 1.6f;			// 目線の高さ(玩家足元からカメラまで, 単位)
+	float  m_walkEyeH   = 1.45f;			// 目線の高さ(玩家足元からカメラまで, m)。2026-11-30 ユーザー: 主人公は矮人 = 1.45(1.3 は低すぎた。旧 1.6 = 人)。全工位・走動・試し切りがこの1つの値を使う
+	float  GroundUnder(float x, float z);	// その場所の足元の高さ: 家の中 = 床(m_walkFloorY) / 外 = 外の地面(CutGroundY。床より約16cm低い)
+	static constexpr float FOOT_FOLLOW_RATE = 12.0f;	// 足の高さが地面の段差へ追い付く速さ(Lerp::Damp の lambda)。敷居を越える時に目が瞬間移動しない様に
 	float  m_walkSens   = 0.0017f;		// 走動時マウス感度(rad/px)。UpdateMouseLook と同値で統一
 	float  m_walkPitchLim = 1.3f;		// 上下視角の制限(rad)≒74°。真上/真下でひっくり返るのを防ぐ
 	float  m_walkSpeed  = 4.0f;			// 走動速度(単位/秒)。2026-10-22: 3.0 → 4.0(1回3分に短縮)。毎フレーム m_player へ渡す(F5で調整)
@@ -772,9 +774,9 @@ private:
 	DirectX::XMFLOAT3 m_tongsGripLocal = { 0, 0, 0 };	// 挟む点(火钳モデル空間)
 	static constexpr float TONGS_JAW_CENTER_FRAC = 0.5f;	// 挟む点 = 口の先端→鋲 のこの割合の所
 	void  InitTongsGeometry();						// 上の値を火钳モデルから求める(Init で1回)
-	float m_hipOff[3]     = { 0.28f, 0.95f, 0.12f };	// 腰の火钳の位置(体から 左/床からの高さ/前, world)
+	float m_hipOff[3]     = { 0.28f, 0.86f, 0.12f };	// 腰の火钳の位置(体から 左/足元からの高さ/前, world)。高さ = 人の 0.95 × 矮人の目 1.45 / 1.6(2026-11-30)
 	// 右腰のハンマー(ユーザー要望 2026-10-08: 金床を離れてもハンマーが金床に残って見えた → 左腰=火钳 / 右腰=ハンマー)。forge_tuning.txt の hammerbelt
-	float m_hammerHipOff[3] = { 0.28f, 0.95f, 0.0f };	// 腰帯の輪(頭が掛かる所): 体から 右/床からの高さ/前(m)。前 0 = 体の真横=見下ろしても視野に入らない
+	float m_hammerHipOff[3] = { 0.28f, 0.86f, 0.0f };	// 腰帯の輪(頭が掛かる所): 体から 右/足元からの高さ/前(m)。高さは火钳と同じく矮人の背丈へ(2026-11-30)。前 0 = 体の真横=見下ろしても視野に入らない
 	float m_hammerHipYaw    = 0.0f;						// 垂れた柄の軸まわりの向き(rad)。頭の打つ面を前後/左右どちらへ向けるか(見た目だけ)
 	DirectX::XMFLOAT3 HeldPoint();					// 手に持った鉄の中心(挟む点から m_heldDir へずらした所)。m_heldDir も更新
 	DirectX::XMFLOAT3 HeldGrip();					// 火钳が鉄を挟む点(カメラ基準)
@@ -1480,7 +1482,7 @@ private:
 		LessonId    id;
 		LessonAnim  anim;
 		Action      key;			// HoldKey / PressKey で見せる動作(絵は今の機器に合わせる)。不要なら Action::Count
-		const char* text;			// 絵の下の一言(日本語)。キー名は {Interact} 等の印で書く(InputPrompts::Format が置き換える)
+		const char* text;			// 絵の下の一言(日本語)。キー名は {Interact} 等の印で書く(InputPrompts::Pieces がボタンの絵にする)
 		float       need;			// 「できた」とみなす LessonMetric の増え量
 		float       rescueIdle;		// 救急: この秒数、状況が続いて進まなければ出す(0 = 使わない)
 		int         rescueMistakes;	// 救急: この回数、誤りを重ねたら出す(0 = 使わない)
@@ -1653,7 +1655,8 @@ private:
 	//====================================================================
 	// 鎚は3段階(2026-10-14 ユーザーと合意): ① 溜め ② 当たる ③ 跳ね返り
 	// ① 溜め(押している間ずっと): 叩く指(RT)に張り詰める感じ。量 = 溜めた力 m_charge(弓を引き絞る様に強くなる)
-	static constexpr Rumble RUMBLE_CHARGE            = { 0.08f, 0.0f, 0.0f, 0.45f };
+	// 2026-11 審査会: 溜めの間は弱く(0.45 → 0.15)、当たる瞬間を一番強く = 対比で打撃が重く感じる
+	static constexpr Rumble RUMBLE_CHARGE            = { 0.08f, 0.0f, 0.0f, 0.15f };
 	// ② 当たる。強さ amp = BASE + GAIN × 溜めた力(試遊 2026-10-14: 弱すぎた → 底上げ。溜めきれば重い錘が 1.0)
 	static constexpr float  RUMBLE_STRIKE_BASE       = 0.5f;	// 一番弱く叩いた時
 	static constexpr float  RUMBLE_STRIKE_GAIN       = 0.5f;	// 溜めきった時に足される分(BASE + GAIN = 1)
@@ -1672,7 +1675,7 @@ private:
 	//    揺れの大きさ(振幅)A = √(静止位置からのずれ² + (速さ/ω)²)。ばねの「位置と速さ」を合わせた量なので、
 	//    上の端でも下の端でも 0 にならず、阻尼で滑らかに小さくなる = 画面の鎚の揺れの大きさと同じ時間で消える。
 	//    強さ = A ÷ 打った瞬間の A(1 → 0)× 鉄の硬さ。重い錘だけは速さで脈打たせて「ブルン、ブルン」の手触りを付ける。
-	//    当たる震動(②)と同時に始まる(画面の鎚も当たった瞬間に跳ね上がる)。打ち消し合わない様に、跳ね返りは軽い錘・扳机が主
+	//    当たる震動(②)が終わってから始まる(2026-11 審査会: 同時だと打撃の芯がぼけた)。跳ね返りは軽い錘・扳机が主
 	static constexpr Rumble RUMBLE_REBOUND           = { 0.6f, 1.0f, 0.0f, 0.7f };
 	static constexpr float  REBOUND_END              = 0.08f;	// 揺れが最初のこの割合まで小さくなったら終わり(止まった)
 	static constexpr float  REBOUND_HARDNESS_HARD    = 1.0f;	// 冷打・金床だけを打った(空振り): 硬い物はよく跳ね返す
@@ -1681,7 +1684,8 @@ private:
 	float m_reboundRef      = 0.0f;		// 打った瞬間の揺れの大きさ(振幅)。以後の強さの基準
 	bool  m_reboundActive   = false;	// 打った後、跳ね返りを震わせているか
 	float HammerSwingAmplitude() const;	// 鎚の今の揺れの大きさ(ばねの振幅)
-	void  StartReboundHaptics();		// 打った瞬間(m_hammer.Rebound の直後)に呼ぶ
+	void  StartReboundHaptics(float delaySec);	// 打った瞬間(m_hammer.Rebound の直後)に呼ぶ。delaySec 後から震わせる(当たる震動の長さ)
+	float m_reboundStartAt  = 0.0f;		// 跳ね返りの震動を始める時刻(m_time)
 	void  UpdateReboundHaptics();		// ③ 跳ね返りの震動(毎フレーム)
 	float IronSoftness(float heat) const;			// 緑帯の中の位置 0(下端=硬い)..1(上端=柔らかい)
 
@@ -1803,12 +1807,14 @@ private:
 	//   胴を両断したら工程の完了(TestCutStep)。
 	//   「どう斬るか」(入力・振り・力)はここ、「何がどう切れるか」(形・胴の真ん中・切断・物理)は CutTarget に分けた
 	//   =後で別の武器の動作(例: 日本刀の居合)へ替えても CutTarget はそのまま使える(デカップリング)。
-	//   2026-11 審査会: 藁人形は一列に4体(達成感 = 何体斬れたか)。手前の1体目が m_cutPosXZ、残りはその後ろへ並ぶ。
-	static constexpr int   CUT_DUMMY_COUNT = 4;		// 一列の藁人形の数
+	//   2026-11 審査会: 藁人形は一列に3体(達成感 = 何体斬れたか。2026-11-30 ユーザー: 4体は不具合が出やすいので3体へ)。手前の1体目が m_cutPosXZ、残りはその後ろへ並ぶ。
+	static constexpr int   CUT_DUMMY_COUNT = 3;		// 一列の藁人形の数
 	static constexpr float CUT_ROW_SPACING = 1.0f;	// 前後の藁人形の間(m)。斬られた上半分が落ちる場所を空ける
-	static constexpr float CUT_ROW_STAGGER = 0.35f;	// 2体目からは左右へ交互にこれだけずらす(m)= 正面から4体とも見える
+	static constexpr float CUT_ROW_JOG     = 0.12f;	// 偶数番目(2体目)を横へずらす量(m)= 後ろの頭が見える。斬る面は水平前方なので一太刀は全員に届く
+	static constexpr int   CUT_ARMORED_DUMMY = CUT_DUMMY_COUNT - 1;	// 鋼の鎧を着せる藁人形(列の一番奥 = 最後の関門)
+	CutTarget::PartDef BreastplateDef() const;		// 鎧の模型が届くまでの代わり: 胴の前の薄い鋼の箱
 	CutTarget m_cutTargets[CUT_DUMMY_COUNT];		// この列の藁人形
-	CutTarget::Tuning m_cutParams;					// 4体で共有する手応えの調整値(落ちる物理・柱の揺れ・傷の開き)。毎フレーム各体へ渡す
+	CutTarget::Tuning m_cutParams;					// 列の全員で共有する手応えの調整値(落ちる物理・柱の揺れ・傷の開き)。毎フレーム各体へ渡す
 	DirectX::XMFLOAT3 CutDummyFoot(int i);			// i 体目の柱の根元(ワールド)
 	int   CutSeveredCount() const;					// 両断された藁人形の数(結算の「両断 N/4」)
 	bool  CutRowBox(DirectX::XMFLOAT3& mn, DirectX::XMFLOAT3& mx) const;	// 立っている藁人形全体の箱(互動の範囲)
@@ -1853,7 +1859,7 @@ private:
 	static constexpr float CUT_STEP_OVER = 0.15f;	// 落ちた断片の上端がこれ(m, 床から)より低ければ歩く時にぶつからない(跨いで通る)
 	bool  m_cutNeedsBuild = true;			// 次の更新で藁人形を作り直す(ResetTestCut が立てる。GPU の作成は更新の中だけで行う)
 	// 1回の試し切りの記録(ResetTestCut で戻す)
-	bool  m_cutSevered   = false;			// 試し切りが終わった(6a: 4体とも両断した = 工程の完了。6b からは時間切れ)
+	bool  m_cutSevered   = false;			// 試し切りが終わった(一太刀で何かを斬った = 工程の完了)
 	int   m_cutStrikes   = 0;				// 振った回数(操作の案内の「できた」量)
 	// 視点(脚は固定、見回しだけ)
 	float m_cutLookYaw = 0.0f, m_cutLookPitch = 0.0f;	// 藁人形の正面からのずれ(rad)
@@ -1871,6 +1877,10 @@ private:
 		bool  valid = false;				// 今の振りに計画があるか(Idle に戻ると消える)
 		int   target = -1;					// 斬る藁人形(m_cutTargets の番号。-1 = 届かない)
 		bool  cutSomething = false;			// この一太刀が何かを斬った(どれか1体でも)= 試し切りの終わり
+		bool  willCut[CUT_DUMMY_COUNT] = {};	// 予算の内で斬り抜ける藁人形
+		float cost[CUT_DUMMY_COUNT] = {};		// 藁人形ごとに要る断面積(m²。鋼を含む)
+		int   stuck = -1;					// 予算が尽きて刃が止まる藁人形(-1 = どこでも止まらない)
+		float left = 0.0f;					// その藁人形に入った時の残りの予算(m²)
 		DirectX::XMFLOAT3 eye{ 0, 0, 0 }, fwd{ 0, 0, 1 };	// 離した瞬間の目と視線
 		bool  reach = false;				// 藁人形が届く所にいた(false = 空振り)
 		CutTarget::Aim aim{};
@@ -1897,7 +1907,30 @@ private:
 	//   (刃とカメラは実時間 = 狙える)。その間に準心で狙い、刃の角度を回す(A/D・左スティック。MGR の斬鉄の様に角度は自由)。
 	//   離した瞬間に一太刀。何かを斬ったらその一太刀で試し切りは終わり、結果は「両断 N/4」。空を斬った時はやり直せる。
 	float m_focusTimeScale = 0.2f;			// 集中している間の世界の速さの倍率(F5)
+	// 出来が「一太刀でどこまで斬れるか」を決める(6c): 一太刀の予算 = 藁人形何体分か。手前から順に使い、尽きた藁人形の中で刃が止まる。
+	//   予算 = 等級ごとの「藁人形何体分」(CUT_BUDGETS, TestCut.cpp)。1体 = 1、鋼(鎧)を横切ると CUT_STEEL_COST 体分を余計に使う。チュートリアルは無制限。
+	float m_lastCutCost = 0.0f, m_lastCutBudget = 0.0f;	// 前の一太刀が使った予算 / その予算(藁人形何体分。F5 で見て合わせる)
+	bool  CutPractice() const { return m_tutorial && m_courseIdx >= 0; }	// チュートリアルの課程: 試し切りは練習 = 何度でも・必ず斬れる
+	bool  CutRepeats() const { return CutPractice() || m_resultAtCut; }	// 一太刀ごとに藁人形を並べ直す(練習 / 結算の自由な試し切り)
+	// F5: 前の一太刀が各藁人形に何をしたか(「4体斬れない」の原因を見る為。2026-11-25)
+	enum class CutWhy { None, OutOfReach, Missed, Crossed, Severed, Chipped, Stuck, NotReached };	// Severed = 体の 1/5 以上を斬り落とした / Chipped = それ未満
+	float  m_lastCutShare[CUT_DUMMY_COUNT] = {};	// その一太刀が斬り落とした体の割合(体積)
+	CutWhy m_lastCutWhy[CUT_DUMMY_COUNT] = {};
+	float m_cutPracticeResetAt = -1.0f;		// 練習: この時刻に(黒い幕の裏で)藁人形を並べ直す / 自由な試し切り: この時刻に生え戻りを始める(-1 = 予定なし)
+	int   m_cutRecordSevered = 0;			// 記録: 本番の一太刀で両断した数(結算の「両断 N/4」。やり直しの試し切りでは変えない)
+	// 結算は藁人形の前で(2026-11-25 ユーザー決定): 一太刀の後、記録を見ながら新しい藁人形を何度でも自由に斬れる(記録は変わらない)
+	bool  m_resultAtCut = false;			// 自由な試し切り(室内の結算から使うキーで来る。評価も札も無し。2026-11-30)
+	bool  m_cutRestoring = false;			// 自由な試し切り: 斬った藁人形が消えて生え戻っている最中(終わるまで構えられない)
+	float m_cutStrawAcc = 0.0f;				// 〃 生え戻る前の端から稲わらを散らす間隔の計時(秒)
+	bool  m_resultPending = false;			// 一太刀の札の後: 幕の裏で室内の結算へ入るのを待っている(他の暗転が終わったらすぐ。BeginCutResult)
+	void  StartFreeCut();					// 室内の結算 → 藁人形の前で自由な試し切り(TestCut.cpp)
+	char  m_bestGrade = 0;					// 最高記録: 一番良かった出来(S/A/B/C。0 = まだ一度も最後まで遊んでいない)。タイトルに出す
+	int   m_bestSevered = 0;				// 最高記録: 一太刀で両断した一番多い数
+	void  LoadBestRecord();					// Assets/best_record.txt から(起動時)
+	void  UpdateBestRecord();				// 一太刀の後: 記録を超えていれば書き換えて保存
+	void  ReturnToTitleFromResult();		// 結算から(決定で)タイトルへ
 	float m_cutAngle       = 0.0f;			// 刃の振る向き(画面の角度 rad: 0 = 右へ、π/2 = 上へ)。集中の間に回す
+	float m_cutSide        = 0.0f;			// 構えている間の体の左右の寄り(m、右が +)。Q/E・LB/RB の任意の操作。斬り終わると真ん中へ戻る
 	float m_raiseTime      = 0.0f;			// 集中(振りかぶり)を始めてからの秒(実時間)
 	bool  FocusSlowsWorld() const;			// 今、世界が遅くなっているか(集中 / 離して刃が届くまで)
 	void  DrawCutLine();					// 集中している間: 準心を通る刃の線(角度の見本)。HUD
@@ -1948,6 +1981,7 @@ private:
 	void  ApplyStrike();					// 刃が届いた瞬間: 計画どおりに斬る(斬れる / 中で止まる)と手応え
 	float ThetaAtOffset(float offset, float depth);	// 刃が視線から振りの向きへ offset(m)、目から depth(m)の所に来る振りの角度
 	void ResetTestCut();					// 藁人形と試し切りの記録を最初へ(ResetRunState と F4 から)
+	void ResetCutSwing();					// 振りと余韻だけを「構える前」へ(藁人形はそのまま。自由な試し切りの再生の後)
 	void UpdateTestCut(float tick);			// 落ちる断片の物理(どの状態でも)
 	void UpdateTestCutStation(float tick, bool inputOn);	// 剣の構え・集中・斬撃(入力・アニメ・当たり)。UpdatePlay と走動中から
 	void UpdateTestCutLook();				// 工位での見回し(マウス/右スティック)

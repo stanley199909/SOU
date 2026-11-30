@@ -22,16 +22,11 @@ void TestCutStep::OnUpdate(float dt)
         m_timer += dt;
         if (m_timer < WATCH_FALL_SEC) break;
         if (!m_forge->IsLastStep()) { m_forge->AdvanceStep(); break; }
-        m_forge->BeginFinale();          // nothing is left to do -> HUD off
-        m_phase = Phase::Settle;
-        m_timer = 0.0f;
+        m_forge->BeginCutResult();       // the record is written, then the smithy result plays (free cutting can follow from it)
+        m_phase = Phase::Result;
         break;
 
-    case Phase::Settle:                  // same ending as TemperStep (shared by whichever step is last)
-        m_timer += dt;
-        m_forge->SetLetterbox(m_timer / SceneForge::FINALE_LETTERBOX_SEC);
-        if (m_timer >= SceneForge::FINALE_LETTERBOX_SEC + SceneForge::FINALE_HOLD_SEC)
-            m_forge->AdvanceStep();      // past the last step -> SceneForge::FinishGame
+    case Phase::Result:                  // SceneForge runs the result and the free cutting after it; nothing more here
         break;
     }
 }

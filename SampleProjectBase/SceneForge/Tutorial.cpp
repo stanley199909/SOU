@@ -28,17 +28,17 @@ const SceneForge::LessonDef SceneForge::LESSONS[] =
 	//  id                  絵                        キー             一言(キー名は {印} で書く=今の機器の呼び名に置き換わる)                                           need   idle   誤り
 	// --- 金床 ---
 	{ LessonId::Flip,      LessonAnim::FlipHold,      NO_KEY,           (const char*)u8"{Flip}を長押しして、刃を裏返す",                1.0f,  0.0f,  3 },	// 片面が済んだら(打ち続けるより先に)
-	{ LessonId::LeaveCold, LessonAnim::PressKey,      Action::Grab,     (const char*)u8"鉄が冷えた。{Grab}で鉄を掴み、炉へ運んで熱し直す", 1.0f,  0.0f,  3 },	// 救急: 冷打を重ねたら
+	{ LessonId::LeaveCold, LessonAnim::PressKey,      Action::Interact, (const char*)u8"鉄が冷えた。{Interact}で鉄を掴んで離れ、炉へ運んで熱し直す", 1.0f,  0.0f,  3 },	// 救急: 冷打を重ねたら
 	{ LessonId::Aim,       LessonAnim::MouseVertical, NO_KEY,           (const char*)u8"{Hand}を上下に動かして、叩く場所を狙う",       0.5f,  0.0f,  3 },
 	{ LessonId::Strike,    LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}を長押しして力を溜め、離して叩く",   1.0f, 10.0f,  0 },
 	{ LessonId::ReadGauge, LessonAnim::PointGauge,    NO_KEY,           (const char*)u8"温度ゲージの緑の間だけ、叩くと形が変わる",     3.0f,  0.0f,  0 },
 	{ LessonId::HitScale,  LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}で、表面の黒い皮が残っている所を叩く",   1.0f,  0.0f,  0 },	// 術語(黒皮/酸化スケール/金肌)でなく見た目で言う=時代設定に依らない(2026-10-14)
 	// --- 炉 ---
-	{ LessonId::TakeOut,   LessonAnim::PressKey,      Action::Grab,     (const char*)u8"十分に熱くなった。{Grab}で鉄を掴んで炉から出す", 1.0f,  0.0f,  0 },
+	{ LessonId::TakeOut,   LessonAnim::PressKey,      Action::Interact, (const char*)u8"十分に熱くなった。{Interact}で鉄を掴んで炉から出す", 1.0f,  0.0f,  0 },
 	{ LessonId::Bellows,   LessonAnim::PressKey,      Action::Bellows,  (const char*)u8"{Bellows}を押し続けて、ふいごで風を送る",           2.0f,  3.0f,  0 },	// need = 押していた秒(2026-10-22 長押しへ)
 	{ LessonId::WaitHot,   LessonAnim::PointGauge,    NO_KEY,           (const char*)u8"温度ゲージの印が、囲んだ所に入るまで待つ",     1.0f,  0.0f,  0 },
 	// --- 走動・搬運(通常モードの救急は無し: 行き先の ▼ が点滅する) ---
-	{ LessonId::GripIron,  LessonAnim::PressKey,      Action::Grab,     (const char*)u8"鉄を見て、{Grab}で火ばさみで掴む",           1.0f,  0.0f,  0 },
+	{ LessonId::GripIron,  LessonAnim::PressKey,      Action::Interact, (const char*)u8"鉄を見て、{Interact}で火ばさみで掴む",           1.0f,  0.0f,  0 },
 	{ LessonId::PutDown,   LessonAnim::PressKey,      Action::Interact, (const char*)u8"{Interact}で鉄を置く",                               1.0f,  0.0f,  0 },
 	{ LessonId::WalkTo,    LessonAnim::Walk,          NO_KEY,           (const char*)u8"{Move}で、▼の印へ歩く",                     1.0f,  0.0f,  0 },
 	// --- 砥石(救急の回数 10 回 = 誤りの独白 0.8 秒ごとに1回なので、約 8 秒続けて間違えたら。2026-10-12 ユーザー決定。旧 2 回は探っている途中に出た) ---
@@ -49,7 +49,7 @@ const SceneForge::LessonDef SceneForge::LESSONS[] =
 	{ LessonId::GrindRun,  LessonAnim::GrindRun,      NO_KEY,           (const char*)u8"{GrindPress}を長押ししたまま、{Pedal}を連打して砥石を回す", 1.5f, 3.0f, 0, true },
 	{ LessonId::GrindSlide,LessonAnim::GrindSlide,    NO_KEY,           (const char*)u8"{GrindPress}長押し・{Pedal}連打のまま、{Hand}を左右に動かして刃全体を研ぐ", 0.5f, 0.0f, 10 },	// 2026-10-19: 旧は左右の絵だけ=押すのを止めてよいと誤解された
 	// --- 炉の上で焼き戻し(2026-10-27 ガイド付きの為に追加。need = 滑らせた量 m_temperU の合計。救急: 4 秒動かさなかったら) ---
-	{ LessonId::Temper,    LessonAnim::HandHorizontal, NO_KEY,          (const char*)u8"{Hand}を左右に動かして刃を炭の上で温め、刃先が麦わら色になったら{Grab}で取り出す", 0.3f, 4.0f, 0 },
+	{ LessonId::Temper,    LessonAnim::HandHorizontal, NO_KEY,          (const char*)u8"{Hand}を左右に動かして刃を炭の上で温め、刃先が麦わら色になったら{Interact}で取り出す", 0.3f, 4.0f, 0 },
 	// 焼き戻しのふいご(2026-10-27 ユーザー: 焼き戻しの課の後に R/LT で速く進むと教えてほしい)。加熱のふいごの課は焼き戻しでは出さず、
 	//   多くは再加熱で覚え済み → 焼き戻し用に別の課。表で焼き戻しの課の次=動かし方を覚えてから教える。救急は無し(速くするだけの任意の操作)
 	{ LessonId::TemperBellows, LessonAnim::PressKey, Action::Bellows, (const char*)u8"{Bellows}を押し続けると色が早く進む。ただし、進めすぎないように注意", 1.0f, 0.0f, 0 },
@@ -57,7 +57,7 @@ const SceneForge::LessonDef SceneForge::LESSONS[] =
 	{ LessonId::Plunge,   LessonAnim::PressKey,      Action::Use,      (const char*)u8"{Use}で、刃を水に入れる",                 1.0f,  3.0f,  0 },
 	{ LessonId::Stir,      LessonAnim::MouseVertical, NO_KEY,           (const char*)u8"{Hand}を上下に動かして、水の中で刃を揺する",   0.15f, 3.0f,  0 },
 	// --- 試し切り(2026-10-22 構えと集中の一太刀)。救急: 斬らずに 6 秒 / 落ち着かないまま離して 2 回止まったら ---
-	{ LessonId::Slash,     LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}を押している間に狙い、A/D で刃の角度を回して、離して一太刀", 1.0f, 6.0f, 2 },
+	{ LessonId::Slash,     LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}を押している間に狙い、{CutAngle}で刃の角度を回して、離して一太刀", 1.0f, 6.0f, 2 },
 };
 
 //====================================================================
@@ -374,15 +374,15 @@ static void DrawLessonBurst(ImDrawList* dl, ImVec2 c, float size, float p01, flo
 static void DrawLessonText(ImDrawList* dl, const char* text, ImVec2 c, float size, float alpha01)
 {
 	if (!text || !text[0]) return;
-	text = InputPrompts::Format(text);	// {Interact} 等 → 今の機器の呼び名(「Eキー」/「Aボタン」)
+	// {Interact} 等の印は DrawPromptLine が今の機器のボタンの絵にする(2026-11-30。旧: 「Eキー」等の文字に置き換えていた)
 	ImVec2 disp = ImGui::GetIO().DisplaySize;
 	const float px = disp.y * LESSON_TEXT_RATIO;
 	ImFont* f = DebugUI::FontJPFor(px);
-	const ImVec2 sz = f->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+	const ImVec2 sz = MeasurePromptLine(f, px, text);
 	const ImVec2 p(c.x - sz.x * 0.5f, c.y + size * LESSON_TEXT_GAP);
 	const int a = (int)(255 * alpha01);
 	DrawSubtitleBox(dl, p.x, p.y, p.x + sz.x, p.y + sz.y, px, alpha01);	// 字幕の箱(3D の上でも読める)
-	DrawOutlinedText(dl, f, px, p.x, p.y, (LESSON_TEXT_COL & ~IM_COL32_A_MASK) | ((ImU32)a << IM_COL32_A_SHIFT), text);
+	DrawPromptLine(dl, f, px, p.x, p.y, (LESSON_TEXT_COL & ~IM_COL32_A_MASK) | ((ImU32)a << IM_COL32_A_SHIFT), text);
 }
 
 //--- マウスを上下/左右に動かす。towards = 0: 往復(動いている向きの矢印が明るい)

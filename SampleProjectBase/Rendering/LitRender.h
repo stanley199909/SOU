@@ -39,6 +39,15 @@ struct LightToggles
 	bool volumetric   = true;	// 光の筋(窓から差す太陽光が空気中の塵・煙で見える。体積光)
 };
 
+// 「見せる板」: 法線 n の向きに、dot(n, p) が back より大きく front 以下の所だけを描く(ワールド, m)。
+// 試し切りの藁人形の切られた部分が、本当の形のまま断面から外へ現れる(2026-11-30)
+struct RevealSlab
+{
+	DirectX::XMFLOAT3 normal;
+	float front;
+	float back;
+};
+
 namespace LitRender
 {
 	LightToggles& Toggles();
@@ -57,7 +66,10 @@ namespace LitRender
 	void Draw(Model* model, DirectX::FXMMATRIX world, CameraBase* camera, const PropMaterial& material, float highlight = 0.0f,
 	          const DirectX::XMFLOAT4& hotSpot = DirectX::XMFLOAT4(0, 0, 0, 0), float hot = 0.0f);
 	// 自前で作ったメッシュ(試し切りで切った断片など)を同じ光と材質で描く。頂点は位置・法線・UV(VS_Wall の入力と同じ並び)
-	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, DirectX::FXMMATRIX world, CameraBase* camera, const PropMaterial& material, float highlight = 0.0f);
+	// fadeOut 0..1 = 消えていく途中(網目状に画素を間引く = スクリーンドア透過。不透明のまま描けるので並べ替え不要)。試し切りの断片が消える時
+	// reveal = 生え戻る部分を断面から外へ少しずつ見せる板(ワールド。nullptr = 全部描く)
+	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, DirectX::FXMMATRIX world, CameraBase* camera, const PropMaterial& material, float highlight = 0.0f, float fadeOut = 0.0f,
+	              const RevealSlab* reveal = nullptr);
 	bool NormalMapsEnabled();	// 編集シーンの「Normal maps」(刀身も同じ切り替えに従う)
 	void Controls();	// 編集シーンのパネル: 法線/ORM の画像の有無を切り替えて見比べる・法線の向き(DirectX/OpenGL式)を確かめる
 }

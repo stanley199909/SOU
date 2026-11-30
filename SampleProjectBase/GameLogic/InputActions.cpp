@@ -25,7 +25,6 @@ namespace
 	{
 		{ Action::Use,         { VK_LBUTTON },           { P::RT } },
 		{ Action::Interact,    { 'E' },                  { P::A } },
-		{ Action::Grab,        { 'Q' },                  { P::X } },
 		{ Action::Bellows,     { 'R' },                  { P::LT } },
 		{ Action::Pedal,       { VK_RBUTTON, VK_SPACE }, { P::RT } },
 		{ Action::GrindPress,  { VK_LBUTTON },           { P::LT } },
@@ -42,6 +41,8 @@ namespace
 		{ Action::MoveLeft,    { 'A' } },
 		{ Action::MoveRight,   { 'D' } },
 		{ Action::Peek,        { VK_TAB },               { P::Back } },
+		{ Action::SideLeft,    { 'Q' },                  { P::LB } },
+		{ Action::SideRight,   { 'E' },                  { P::RB } },
 	};
 	static_assert(_countof(BINDINGS) == (size_t)Action::Count, "every Action needs exactly one row in BINDINGS");
 

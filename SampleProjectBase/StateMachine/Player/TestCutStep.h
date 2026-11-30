@@ -11,10 +11,11 @@ class SceneForge; // owner (forward declared; we only store a pointer)
 // decides WHEN the step is over, like TemperStep:
 //   Wait   : until the torso has been cut in two.
 //   Watch  : let the halves fall for a moment (the payoff shot).
-//   Settle : last step only -> letterbox bars slide in, hold the shot, then advance.
+//   Result : last step only -> the record is written and the smithy result plays; from it the player may go back
+//            and cut freely (SceneForge::BeginCutResult / StartFreeCut; 2026-11-30 user). Nothing more here.
 class TestCutStep : public StateBase
 {
-    enum class Phase { Wait, Watch, Settle };
+    enum class Phase { Wait, Watch, Result };
 
     SceneForge* m_forge;
     Phase m_phase = Phase::Wait;
