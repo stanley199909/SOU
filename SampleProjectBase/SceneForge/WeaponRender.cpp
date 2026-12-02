@@ -543,8 +543,12 @@ XMFLOAT3 SceneForge::WorkAnchor()
 		// 高さ: 刃の一番低い点が砥石の上端(StationBase)にちょうど触れる様に、中心を「中心→最低点」の分だけ上げる。
 		//   研ぎ角で傾けると最低点が下がるので毎フレーム求め直す=どの角度・どの大きさの刃でも砥石に食い込まない
 		//   (入力を止めるのでなく位置で解決する=押し出し。歩きの衝突と同じ考え方)。
-		//   押し当てていない時は GRIND_HOVER だけ浮かせ、左長押しで砥石へ下ろす(押した/離したが見て分かる。下ろしても食い込まない)。
-		a.y += BladeDepthBelowCentre() + (1.0f - m_grindPress) * GRIND_HOVER;
+		//   押し当てていない時は GRIND_HOVER だけ浮かせ、左長押しで砥石へ下ろす(押した/離したが見て分かる)。
+		//   押し当てている時は GRIND_PRESS_DEPTH だけ輪へ沈める(2026-12-02 ユーザー: ちょうど触れるだけでは押し付けて見えなかった)
+		//   箱の深さは一番広い所で決まる → 接点の真上の実際の深さとの差 m_grindSnap を足す(BuildWeaponMorph が頂点で測る)
+		m_grindBoxDepth = BladeDepthBelowCentre();
+		a.y += m_grindBoxDepth + m_grindSnap + (1.0f - m_grindPress) * GRIND_HOVER - m_grindPress * GRIND_PRESS_DEPTH;
+		m_grindAnchorY = a.y;
 		break;
 	}
 	case Station::Trough:
@@ -759,6 +763,25 @@ void SceneForge::BuildWeaponMorph()
 		}
 		col.w = bladeHeat;					// PSへ温度スカラーを渡す(冷→熱のブレンドに使う)
 		m_wpVtx[i].col = col;
+	}
+
+	// 砥石: 接点(輪の上端の中央)の真上にある刃の頂点の一番低い所を測り、次のフレームの高さを直す(WorkAnchor の m_grindSnap)。
+	//   実際の深さ = 置いた中心 − 最低点。箱の深さとの差を足せば、刃が細い所でも刃口がちょうど輪に触れる(2026-12-02 F5)
+	if (playing && m_workAt == Station::Grindstone && m_station == Station::Grindstone)
+	{
+		const XMFLOAT3 c = StationBase(Station::Grindstone);
+		const float r2 = GRIND_PROBE_RADIUS * GRIND_PROBE_RADIUS;
+		float lowest = FLT_MAX;
+		for (const WpVtx& v : m_wpVtx)
+		{
+			const float dx = v.pos.x - c.x, dz = v.pos.z - c.z;
+			if (dx * dx + dz * dz <= r2 && v.pos.y < lowest) lowest = v.pos.y;
+		}
+		if (lowest < FLT_MAX)
+		{
+			const float target = (m_grindAnchorY - lowest) - m_grindBoxDepth;   // = 実際の深さ − 箱の深さ(位置に依らない幾何の差)
+			m_grindSnap = Lerp::Damp(m_grindSnap, target, GRIND_SNAP_RATE, ImGui::GetIO().DeltaTime);
+		}
 	}
 }
 

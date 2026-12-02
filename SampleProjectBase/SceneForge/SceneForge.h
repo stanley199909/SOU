@@ -364,6 +364,13 @@ private:
 	float GrindLenCoord();							// 砥石の接点 → 刃のローカル長手位置(セル単位 0..NL)
 	float m_grindPress = 0.0f;						// 押し当て 0..1(Damp)。0 = 砥石の少し上に構える / 1 = 砥石に当てる
 	static constexpr float GRIND_HOVER        = 0.03f;	// 押し当てていない時、刃の一番低い点を砥石から浮かせる高さ(m)
+	static constexpr float GRIND_PRESS_DEPTH  = 0.003f;	// 押し当てている時、刃が砥石へ食い込んで見える深さ(m)。丸い輪の頂点だけが少し重なる = 「押し付けて研いでいる」が見える
+	static constexpr float GRIND_PROBE_RADIUS = 0.03f;	// 砥石の接点の真上で刃の頂点を探す半径(水平, m)。頂点の間隔より広く、輪の厚みより狭く
+	static constexpr float GRIND_SNAP_RATE    = 20.0f;	// 刃の実際の高さへの追い付き(Lerp::Damp の lambda)。滑らせて幅が変わる時に跳ねない
+	float m_grindSnap      = 0.0f;	// 箱で求めた深さと、接点の真上の実際の頂点の深さの差(m)。2026-12-02: 刃は手元ほど幅が広く、箱(一番広い所)で
+								// 高さを決めると細い所では刃口が砥石から浮いた。毎フレーム実際の頂点で測り直す
+	float m_grindAnchorY   = 0.0f;	// 今のフレームで刃を置いた中心の高さ(測る時の基準)
+	float m_grindBoxDepth  = 0.0f;	// 〃 箱で求めた中心から最低点までの深さ
 	static constexpr float GRIND_PRESS_LAMBDA = 14.0f;	// 押し当て/持ち上げの速さ(Damp率, 1/秒)
 	static constexpr float GRIND_SPARK_RATE   = 240.0f;	// 全速時の研ぎ火花(個/秒)。1つ1つは細い粉=数で密な扇を作る(2026-10-26: 90 → 240。旧は粗い大粒が少数)
 	//--- 研ぎの分段進捗(2026-10-19 試遊「研ぎが単調」→ ユーザー決定): 区域(NSEG)が研ぎ上がった瞬間に、その刃先に光芒(スターグリント)+小さな音。
@@ -1656,10 +1663,11 @@ private:
 	// 鎚は3段階(2026-10-14 ユーザーと合意): ① 溜め ② 当たる ③ 跳ね返り
 	// ① 溜め(押している間ずっと): 叩く指(RT)に張り詰める感じ。量 = 溜めた力 m_charge(弓を引き絞る様に強くなる)
 	// 2026-11 審査会: 溜めの間は弱く(0.45 → 0.15)、当たる瞬間を一番強く = 対比で打撃が重く感じる
-	static constexpr Rumble RUMBLE_CHARGE            = { 0.08f, 0.0f, 0.0f, 0.15f };
+	// 2026-12-02 ユーザー(F5): 溜めがまだ強い・当たった後が弱い → 溜めを約 4 割へ、当たる/跳ね返りを強く・長く
+	static constexpr Rumble RUMBLE_CHARGE            = { 0.03f, 0.0f, 0.0f, 0.06f };
 	// ② 当たる。強さ amp = BASE + GAIN × 溜めた力(試遊 2026-10-14: 弱すぎた → 底上げ。溜めきれば重い錘が 1.0)
-	static constexpr float  RUMBLE_STRIKE_BASE       = 0.5f;	// 一番弱く叩いた時
-	static constexpr float  RUMBLE_STRIKE_GAIN       = 0.5f;	// 溜めきった時に足される分(BASE + GAIN = 1)
+	static constexpr float  RUMBLE_STRIKE_BASE       = 0.8f;	// 一番弱く叩いた時(旧 0.5)
+	static constexpr float  RUMBLE_STRIKE_GAIN       = 0.2f;	// 溜めきった時に足される分(BASE + GAIN = 1)
 	//   ②-a 衝撃の頭(トランジェント): ごく短く鋭い「カッ」= 鉄と鉄がぶつかった瞬間
 	static constexpr Rumble RUMBLE_STRIKE_TRANSIENT  = { 0.0f, 1.0f, 0.0f, 1.0f };
 	static constexpr float  RUMBLE_STRIKE_TRANSIENT_SEC = 0.035f;
@@ -1668,18 +1676,18 @@ private:
 	static constexpr float  RUMBLE_STRIKE_LOW_HARD   = 0.6f;	// 緑帯の下端の鉄: 重い錘の割合
 	static constexpr float  RUMBLE_STRIKE_HIGH_SOFT  = 0.3f;	// 熱い鉄: 軽い錘の割合
 	static constexpr float  RUMBLE_STRIKE_HIGH_HARD  = 0.9f;	// 緑帯の下端の鉄: 軽い錘の割合(カンッ)
-	static constexpr float  RUMBLE_STRIKE_SEC        = 0.12f;	// 手に残る長さ(短めにして、後の跳ね返りと分ける)
+	static constexpr float  RUMBLE_STRIKE_SEC        = 0.20f;	// 手に残る長さ(後の跳ね返りと分ける。旧 0.12 は短くて弱く感じた)
 	static constexpr float  RUMBLE_STRIKE_TRIGGER    = 1.0f;	// 叩く指(RT)への「コツン」の強さ(× amp)
-	static constexpr float  RUMBLE_STRIKE_TRIGGER_SEC = 0.08f;
+	static constexpr float  RUMBLE_STRIKE_TRIGGER_SEC = 0.12f;	// 旧 0.08
 	// ③ 跳ね返り(2026-10-14 2回目の試遊で作り直し): 画面の鎚が跳ねている間ずっと、その揺れの大きさで震わせる。
 	//    揺れの大きさ(振幅)A = √(静止位置からのずれ² + (速さ/ω)²)。ばねの「位置と速さ」を合わせた量なので、
 	//    上の端でも下の端でも 0 にならず、阻尼で滑らかに小さくなる = 画面の鎚の揺れの大きさと同じ時間で消える。
 	//    強さ = A ÷ 打った瞬間の A(1 → 0)× 鉄の硬さ。重い錘だけは速さで脈打たせて「ブルン、ブルン」の手触りを付ける。
 	//    当たる震動(②)が終わってから始まる(2026-11 審査会: 同時だと打撃の芯がぼけた)。跳ね返りは軽い錘・扳机が主
-	static constexpr Rumble RUMBLE_REBOUND           = { 0.6f, 1.0f, 0.0f, 0.7f };
+	static constexpr Rumble RUMBLE_REBOUND           = { 1.0f, 1.0f, 0.0f, 1.0f };	// 旧 { 0.6, 1.0, 0, 0.7 }
 	static constexpr float  REBOUND_END              = 0.08f;	// 揺れが最初のこの割合まで小さくなったら終わり(止まった)
 	static constexpr float  REBOUND_HARDNESS_HARD    = 1.0f;	// 冷打・金床だけを打った(空振り): 硬い物はよく跳ね返す
-	static constexpr float  REBOUND_HARDNESS_SOFT    = 0.5f;	// 緑帯の上端の熱い鉄: 鎚を受け止める(死に打ち)。0.35 は弱すぎて感じなかった(2026-10-14)
+	static constexpr float  REBOUND_HARDNESS_SOFT    = 0.8f;	// 緑帯の上端の熱い鉄: 鎚を受け止める(死に打ち)。0.35 / 0.5 も弱く感じた(ほとんどの打撃は熱い鉄 = これが普段の強さ)
 	float m_reboundHardness = REBOUND_HARDNESS_HARD;	// 直前の一打が何を打ったか(跳ね返りの震動の量に掛ける)
 	float m_reboundRef      = 0.0f;		// 打った瞬間の揺れの大きさ(振幅)。以後の強さの基準
 	bool  m_reboundActive   = false;	// 打った後、跳ね返りを震わせているか

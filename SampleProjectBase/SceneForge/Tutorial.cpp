@@ -898,7 +898,9 @@ void SceneForge::DrawLessonAnim(const LessonDef& d, float alpha, float scale, un
 //    できた瞬間(+LESSON_POP_DELAY)は、その絵が金色に光りながら膨らんで消え、金の輪が弾ける(=「できた！」の手応え)。
 void SceneForge::DrawLessonPrompts()
 {
-	const float FADE_LAMBDA = 6.0f;		// 出る/消える速さ(Damp率, 1/秒)=淬火/研ぎの案内と同じ
+	const float FADE_LAMBDA = 6.0f;		// 出る速さ(Damp率, 1/秒)=淬火/研ぎの案内と同じ
+	// 消える速さ。次の課と同じ所に出るので、ゆっくり消えると2つの課の絵と文が重なって読めなかった(2026-12-02 F5: 研ぎ)
+	const float FADE_OUT_LAMBDA = 24.0f;
 	const float VISIBLE_EPS = 0.01f;
 	const float POP_SEC     = 0.6f;		// できた演出の長さ
 	const float POP_GROW    = 0.35f;	// 演出の間にアイコンが膨らむ量(元の大きさに対する比)
@@ -919,7 +921,7 @@ void SceneForge::DrawLessonPrompts()
 		const float sincePop = m_time - l.popAt;
 		const bool  waitPop  = l.popVisible && sincePop < 0.0f;		// できた〜弾けるまでの間(LESSON_POP_DELAY)は今の絵のまま
 		const bool  show     = (m_lessonShown == (int)d.id) || waitPop;
-		l.alpha = Lerp::Damp(l.alpha, show ? 1.0f : 0.0f, FADE_LAMBDA, dt);
+		l.alpha = Lerp::Damp(l.alpha, show ? 1.0f : 0.0f, show ? FADE_LAMBDA : FADE_OUT_LAMBDA, dt);
 
 		float alpha = l.alpha, scale = 1.0f;
 		ImU32 tint = WHITE;
@@ -947,6 +949,6 @@ void SceneForge::DrawLessonPrompts()
 		const float px = (c.x - off - half >= 0.0f) ? c.x - off : c.x + off;
 		DrawLessonPicture(d.id, px, c.y, alpha, scale, tint);
 		DrawLessonAnim(d, alpha, scale, tint);
-		if (!popping) DrawLessonText(dl, d.text, c, disp.y * LESSON_ICON_RATIO * scale, alpha);
+		if (!popping && show) DrawLessonText(dl, d.text, c, disp.y * LESSON_ICON_RATIO * scale, alpha);	// 消えていく課の文は出さない(次の課の文と重なる)
 	}
 }
