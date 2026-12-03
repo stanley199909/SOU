@@ -68,3 +68,6 @@ SampleProjectBase/Assets/Fantasy Props MegaKit[[]Standard[]]/
 SampleProjectBase/Assets/Ui/parchment*
 SampleProjectBase/Assets/Ui/paper_strip.png
 SampleProjectBase/Assets/Ui/selected_button_strip.png
+# Dwarf model (seek3d, itch.io) + Mixamo clips: license forbids standalone redistribution and raw Mixamo files.
+# Only the model files are ignored; SOURCE_LICENSE.txt stays tracked.
+SampleProjectBase/Assets/Model/Dwarf/*.fbx
