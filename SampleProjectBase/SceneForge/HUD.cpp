@@ -2518,6 +2518,8 @@ void SceneForge::DrawUI()
 	switch (m_state)
 	{
 	case GAME_TITLE:
+		if (m_titleShotBlack > 0.0f)	// 鏡頭の切り替えの黒(Title.cpp UpdateTitleShot)。場面だけ暗くし、メニューやロゴはこの上に描く
+			HudDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, IM_COL32(0, 0, 0, (int)(255.0f * fminf(m_titleShotBlack, 1.0f))));
 		// 撮影モードではロゴと「PRESS START」を隠す(メニューを開いている時は操作に要るので出す)
 		if (m_shotMode == ShotMode::Normal || m_modeSelectOpen || m_courseSelectOpen) DrawTitleUI();
 		break;
@@ -2783,6 +2785,36 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"金床からの距離", &m_anvilViewDist, 0.4f, 2.5f, "%.2f m");	// 近い=真下寄り / 遠い=浅く
 	ImGui::SliderAngle((const char*)u8"画角", &m_camFov, 30.0f, 90.0f);
 	ImGui::SliderFloat((const char*)u8"打つ時の画面の揺れ", &CAM_SHAKE_AMP, 0.0f, 0.2f, "%.3f");
+
+	// --- タイトルの矮人(Dwarf.cpp)。背丈は目の高さから自動 ---
+	ImGui::SeparatorText((const char*)u8"矮人（タイトル）");
+	ImGui::SliderAngle((const char*)u8"向きのずれ", &m_dwarfYaw, -180.0f, 180.0f);	// モデルの正面がカメラを向く様に
+	ImGui::SliderFloat((const char*)u8"振る速さ", &m_titleTempo, 0.5f, 1.5f, "%.2fx");
+	ImGui::SliderFloat((const char*)u8"当たる前後に腕を合わせる時間", &m_titleFitWindow, 0.08f, 0.5f, "%.2f s");
+	ImGui::SliderAngle((const char*)u8"鎚の向き（柄の軸の周り）", &m_dwarfHammerRoll, -180.0f, 180.0f);
+	ImGui::SliderAngle((const char*)u8"鉄を避けて回る（当たる点が中心）", &m_dwarfTitleYaw, -90.0f, 90.0f);
+	ImGui::SliderFloat3((const char*)u8"火钳: 外・上・前", m_dwarfTongsOff, -0.3f, 0.3f, "%.2f m");	// 左腿に下げる点
+	// --- タイトルの鏡頭(Title.cpp)。値は起点からの 右・上・手前(m)。手前 = 鏡頭1のカメラの側 ---
+	ImGui::SeparatorText((const char*)u8"タイトルの鏡頭（右・上・手前 m）");
+	static const char* const SHOT_NAME[TITLE_SHOTS] = {
+		(const char*)u8"1: 矮人の横 → 左へ（起点 = 矮人の足元）",
+		(const char*)u8"2: 打つ所へ寄る（起点 = 鎚の当たる点）",
+		(const char*)u8"3: 炉から引いて上がる（起点 = 炉の火床）" };
+	ImGui::Text((const char*)u8"今: %s", SHOT_NAME[m_titleShotIdx]);
+	ImGui::Combo((const char*)u8"調整する鏡頭", &m_titleShotEdit, SHOT_NAME, TITLE_SHOTS);
+	TitleShot& ts = m_titleShots[m_titleShotEdit];
+	const float SHOT_RANGE_M = 8.0f;	// スライダの範囲(±m)
+	ImGui::SliderFloat3((const char*)u8"カメラ 始め", ts.eye0,  -SHOT_RANGE_M, SHOT_RANGE_M, "%.2f");
+	ImGui::SliderFloat3((const char*)u8"カメラ 終わり", ts.eye1,  -SHOT_RANGE_M, SHOT_RANGE_M, "%.2f");
+	ImGui::SliderFloat3((const char*)u8"見る所 始め", ts.look0, -SHOT_RANGE_M, SHOT_RANGE_M, "%.2f");
+	ImGui::SliderFloat3((const char*)u8"見る所 終わり", ts.look1, -SHOT_RANGE_M, SHOT_RANGE_M, "%.2f");
+	ImGui::SliderFloat((const char*)u8"鏡頭の長さ", &ts.sec, 2.0f, 30.0f, "%.1f s");
+	ImGui::SliderFloat((const char*)u8"黒くなる時間（共通）", &m_titleShotFade, 0.2f, 3.0f, "%.2f s");
+	ImGui::SliderFloat((const char*)u8"開始・終了で黒くなる時間", &m_introFadeSec, 0.5f, 5.0f, "%.2f s");
+	if (ImGui::Button((const char*)u8"この鏡頭を最初から")) { m_titleShotIdx = m_titleShotEdit; m_titleShotTime = 0.0f; }
+	ImGui::SameLine();
+	ImGui::Checkbox((const char*)u8"この鏡頭だけ繰り返す", &m_titleShotHold);
+	ImGui::SliderFloat2((const char*)u8"結算: 画面の位置", m_dwarfResultScreen, 0.0f, 1.0f, "%.2f");	// 足元を置く画面の点(左上 0,0)
 
 	// --- ハンマー(ばね-ダンパ = 打った後の跳ね返り) ---
 	ImGui::SeparatorText((const char*)u8"ハンマー（ばね-ダンパ）");

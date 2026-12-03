@@ -406,6 +406,7 @@ void SceneForge::Init()
 	CottageRender::Load();
 	LoadTuning();	// 調整値(forge_tuning.txt)を復元
 	LoadBestRecord();	// 最高記録(タイトルに出す)
+	LoadDwarf();		// 矮人の主人公(タイトルで金床の向こうに立つ。Dwarf.cpp)
 	ResetCourseProgress();	// チュートリアルの ✓ は起動の度に空(展示で次の人が来る=保存しない)
 	LoadOptions();			// 玩家の設定(教学アニメの速さ)
 	BuildPropHulls();	// 衝突の凸包: 配置(LoadLayout)と床の高さ(LoadTuning)が決まった後=背丈以下の頂点を選べる
@@ -1009,9 +1010,7 @@ void SceneForge::UpdateTitle(float tick)
 		m_tutorial   = true;
 		m_difficulty = Difficulty::Apprentice;	// チュートリアルは見習いの規則
 		m_courseIdx  = req;
-		m_introPhase = IntroPhase::LogoFade;
-		m_introTimer = 0.0f;
-		Audio::Play(Audio::SE_TITLE_FADE, TITLE_FADE_SE_VOLUME);
+		BeginIntro();	// 画面が黒くなる裏で開始(Title.cpp)
 		return;
 	}
 
@@ -1039,7 +1038,7 @@ void SceneForge::UpdateTitle(float tick)
 
 	if (m_modeRequest == (int)ModeItem::Quit)
 	{
-		PostQuitMessage(0);	// 一時停止メニューの「ゲームを終了する」と同じ(メインループが抜けて Uninit=調整値の保存も走る)
+		QuitWithFade();	// 一時停止メニューの「ゲームを終了する」と同じ
 		m_modeRequest = -1;
 		return;
 	}
@@ -1060,9 +1059,7 @@ void SceneForge::UpdateTitle(float tick)
 	}
 	m_tutorial   = apprentice;	// 見習い = チュートリアルの課を順に出しながら(旧「ガイド付き」)/ 職人 = 救急だけ / マイスター = 課なし(LessonsAllowed)
 	m_courseIdx  = -1;	// 難しさの3つ = 最初から最後まで一通り
-	m_introPhase = IntroPhase::LogoFade;
-	m_introTimer = 0.0f;
-	Audio::Play(Audio::SE_TITLE_FADE, TITLE_FADE_SE_VOLUME);
+	BeginIntro();	// 画面が黒くなる裏で開始(Title.cpp)
 }
 
 //--- 鎚の横位置を平滑追従: 準心が格子単位で跳ぶのを Lerp::Damp で滑らかに。
@@ -1249,6 +1246,7 @@ void SceneForge::UpdatePlay(float tick)
 	else if (m_charging)
 	{
 		// 離した = 振り下ろし始める。打撃(変形・音・火花)は錘が鉄に届いた瞬間(下の ConsumeContact)に起きる
+		m_fpReleaseCharge = m_charge;
 		m_hammer.Release(m_charge);
 		m_strikePending = true;
 		m_charging = false;
@@ -1288,6 +1286,7 @@ void SceneForge::UpdatePlay(float tick)
 	float impactSpeed = 0.0f;
 	if (m_hammer.ConsumeContact(impactSpeed))
 	{
+		m_fpRecoilTime = 0.0f;
 		if (m_strikePending && inputOn && !flipping && atAnvil) DoStrike(m_hammer.ImpactPower(impactSpeed));
 		else m_hammer.Rebound(m_hammer.restitutionAnvil);	// 打撃が取り消された(工位を離れた等): 弾むだけ
 		m_strikePending = false;
@@ -2157,6 +2156,7 @@ void SceneForge::SetLetterbox(float t01)
 void SceneForge::UpdateResult(float tick)
 {
 	UpdateResultStage(tick);
+	UpdateDwarf(tick);	// 剣の展示の横で矮人が勝ち誇る(Dwarf.cpp)
 	if (m_fade.IsBusy()) return;
 	if (InputActions::Pressed(Action::Use)) { StartFreeCut(); return; }
 	if (InputActions::Pressed(Action::Confirm))
@@ -2263,7 +2263,7 @@ void SceneForge::UpdatePause()
 		break;
 	case PauseItem::Quit:
 		Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
-		PostQuitMessage(0);					// 通常の終了と同じ(メインループが抜けて Uninit=調整値の保存も走る)
+		QuitWithFade();
 		break;
 	default: break;
 	}
@@ -2536,14 +2536,14 @@ void SceneForge::Update(float tick)
 
 
 	// タイトル中は金床で鎚が自動で打ち続ける(振りかぶり→打撃→跳ね返り、火花+金床音。Title.cpp)
-	if (m_state == GAME_TITLE) UpdateTitleHammer(tick);
+	if (m_state == GAME_TITLE) { UpdateTitleHammer(tick); UpdateDwarf(tick); UpdateTitleShot(tick); }	// タイトル: 鎚と矮人の動作
 	UpdateIntro(tick);	// SPACE 後の導入(ロゴ淡出→カメラ移動+BGM 淡出)。導入中でなければ何もしない
 
 	// 状態ごとの処理
 	switch (m_state)
 	{
 	case GAME_TITLE:  UpdateTitle(tick);  break;
-	case GAME_PLAY:   UpdatePlay(tick);   break;
+	case GAME_PLAY:   UpdatePlay(tick); UpdateDwarf(tick); break;	// 金床では矮人の腕で鎚を握る(一人称の試し。Dwarf.cpp)
 	case GAME_RESULT: UpdateResult(tick); break;
 	}
 

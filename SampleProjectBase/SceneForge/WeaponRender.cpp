@@ -904,6 +904,12 @@ void SceneForge::DrawHammer3D()
 	Model* hammer = GetObj<Model>("MdlHammer");
 	if (!hammer) return;
 	if (HammerOnHip()) { DrawModelWorld(hammer, HammerHipWorld(hammer), "MdlHammer"); return; }	// 金床を離れたら右腰に下げる
+	XMMATRIX socketWorld;
+	if ((m_state == GAME_TITLE || DwarfFirstPerson()) && DwarfToolWorld(socketWorld))
+	{
+		DrawModelWorld(hammer, socketWorld, "MdlHammer");
+		return;
+	}
 	DrawModelWorld(hammer, HammerWorld(hammer), "MdlHammer");
 }
 
@@ -972,6 +978,8 @@ XMFLOAT3 SceneForge::FindHammerHeadLocal(Model* hammer)
 	};
 	const int headEnd = (spread(ends[1]) > spread(ends[0])) ? 1 : 0;
 	const Band& head = ends[headEnd];
+	const Band& grip = ends[1 - headEnd];	// 反対の端 = 柄の端(タイトルの矮人が握る。Dwarf.cpp)
+	if (grip.n > 0) m_hammerGripEndLocal = XMFLOAT3(grip.sum.x / grip.n, grip.sum.y / grip.n, grip.sum.z / grip.n);
 	if (head.n == 0) return XMFLOAT3((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f);
 	// 頭の頂点も覚える: 構えた向きで一番低い点 = 打つ面が鉄の上面に当たる高さを求める(HammerWorld)
 	m_hammerHeadVerts.clear();
@@ -1019,7 +1027,8 @@ XMMATRIX SceneForge::HammerWorld(Model* hammer, bool withRecoil)
 
 	// 構えの向きは「金床カメラから見た」向き(m_hammerRot / m_hammerStowOff は視線が +Z の時に合わせた値)。
 	//   カメラの水平の向き(AnvilViewYaw)だけ回す = カメラを斜めにしても鎚は体の側から構える。
-	const float yaw = AnvilViewYaw();
+
+	const float yaw = AnvilViewYaw();	// タイトルの矮人も金床の工位に立つ = 同じ向き(Dwarf.cpp)
 	const XMMATRIX base = hammer->GetScaleBaseMatrix() * XMMatrixScaling(m_hammerScale, m_hammerScale, m_hammerScale);
 	const XMMATRIX restRot = base * XMMatrixRotationRollPitchYaw(m_hammerRot[0], m_hammerRot[1], m_hammerRot[2]) * XMMatrixRotationY(yaw);
 

@@ -100,7 +100,8 @@ namespace LitRender
 
 	// Draw と DrawMesh の共通部分: 行列・光・材質を GPU へ送り、深度/合成を決め、法線/ORM の画像を置く。
 	//   この後は「メッシュごとに基本色を置いて描く」だけが違う
-	static void BeginDraw(FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, const XMFLOAT4& hotSpot, float hot, float fadeOut = 0.0f, const RevealSlab* reveal = nullptr)
+	static void BeginDraw(FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, const XMFLOAT4& hotSpot, float hot, float fadeOut = 0.0f, const RevealSlab* reveal = nullptr,
+	                      VertexShader* vsOverride = nullptr, const XMFLOAT4* tintMul = nullptr)
 	{
 		auto& r = SunStage::Data();
 
@@ -108,7 +109,8 @@ namespace LitRender
 		XMStoreFloat4x4(&wvp[0], XMMatrixTranspose(world));
 		wvp[1] = camera->GetView();
 		wvp[2] = camera->GetProj();
-		r.vs.WriteBuffer(0, wvp);
+		VertexShader& vs = vsOverride ? *vsOverride : r.vs;	// 蒙皮の描画は骨で動かす頂点シェーダー(同じ WVP の並び)
+		vs.WriteBuffer(0, wvp);
 
 		bool hasNormal = false, hasOrm = false;
 		Texture* normalTex = s_useNormalMaps ? Optional(mat.normalTex, hasNormal) : nullptr;
@@ -117,6 +119,7 @@ namespace LitRender
 
 		PropParams p{};
 		p.tint     = { mat.tint[0], mat.tint[1], mat.tint[2], 1.0f };
+		if (tintMul) { p.tint.x *= tintMul->x; p.tint.y *= tintMul->y; p.tint.z *= tintMul->z; }	// 部品ごとの色(画像の無いモデルの材質色)
 		p.light    = Lights(camera);
 		p.material = { mat.triplanar ? 1.0f : 0.0f, XMVectorGetX(XMVector3Length(world.r[0])), mat.roughness, mat.metallic };
 		XMStoreFloat4x4(&p.worldToLocal, XMMatrixTranspose(XMMatrixInverse(nullptr, world)));
@@ -130,7 +133,7 @@ namespace LitRender
 		}
 		r.propPS.WriteBuffer(0, &p);
 
-		r.vs.Bind();
+		vs.Bind();
 		SetDepthTest(DEPTH_ENABLE_WRITE_TEST);
 		SetBlendMode(BLEND_NONE);
 		r.propPS.SetTexture(1, normalTex);
@@ -160,6 +163,39 @@ namespace LitRender
 			mesh->mesh->Draw();
 		}
 		EndDraw();
+	}
+
+	void DrawSkinned(Model* model, FXMMATRIX world, CameraBase* camera, const PropMaterial& mat)
+	{
+		if (!model || !camera || !SunStage::Init()) return;
+		// 骨で動かす頂点シェーダー(VS_Skinned: 頂点ごとに4本までの骨を重みで混ぜる)と、画像の無い部品用の白い画像。初回だけ用意
+		static VertexShader s_skinVS;
+		static bool s_skinTried = false, s_skinOk = false;
+		static std::shared_ptr<Texture> s_white;
+		if (!s_skinTried)
+		{
+			s_skinTried = true;
+			s_skinOk = SUCCEEDED(s_skinVS.Load("Assets/Shader/VS_Skinned.cso"));
+			const uint32_t WHITE_TEXEL = 0xFFFFFFFFu;
+			s_white = std::make_shared<Texture>();
+			s_white->Create(DXGI_FORMAT_R8G8B8A8_UNORM, 1, 1, &WHITE_TEXEL);
+		}
+		if (!s_skinOk) return;
+		auto& r = SunStage::Data();
+		for (unsigned i = 0; i < model->GetMeshNum(); ++i)
+		{
+			auto* mesh = model->GetMesh(i);
+			const XMFLOAT4 diffuse = model->GetMaterialDiffuse(mesh->materialID);	// 部品の色(FBX の材質色)
+			BeginDraw(world, camera, mat, 0.0f, XMFLOAT4(0, 0, 0, 0), 0.0f, 0.0f, nullptr, &s_skinVS, &diffuse);
+			model->BindBones();	// b5 = 骨の行列(UpdateAnimation が書いた)
+			Texture* tex = model->GetTextureAt(mesh->materialID);
+			r.propPS.SetTexture(0, tex ? tex : s_white.get());
+			r.propPS.Bind();
+			SunStage::BindShadow();
+			ReflectionProbe::BindForLighting();
+			mesh->mesh->Draw();
+			EndDraw();
+		}
 	}
 
 	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, FXMMATRIX world, CameraBase* camera, const PropMaterial& mat, float highlight, float fadeOut, const RevealSlab* reveal)

@@ -224,6 +224,7 @@
     <ClCompile Include="SceneForge\Interaction.cpp" />
     <ClCompile Include="SceneForge\Collision.cpp" />
     <ClCompile Include="SceneForge\InteractiveGrass.cpp" />
+    <ClCompile Include="SceneForge\Dwarf.cpp" />
     <ClCompile Include="SceneForge\Title.cpp" />
     <ClCompile Include="SceneForge\Carry.cpp" />
     <ClCompile Include="SceneForge\Sequence.cpp" />
@@ -374,6 +375,10 @@
     <FxCompile Include="Shaders\PS_Water.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\VS_Skinned.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Vertex</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
     </FxCompile>
     <FxCompile Include="Shaders\VS_Wall.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Vertex</ShaderType>

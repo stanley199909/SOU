@@ -619,6 +619,7 @@ void SceneForge::DrawModelsTest()
 	if (!m_show3D) return;
 	DrawScenery();	// 床・樹桩・金床・炉・風箱・作業台・水槽・道具などを一括描画(金床もここ)
 	if (m_state != GAME_RESULT) DrawHammer3D();	// 結算では金床の上は剣だけ(鎚が剣の前に入って邪魔だった, 2026-11-10)
+	DrawDwarf();	// タイトルだけ: 金床の向こうの矮人(Dwarf.cpp)
 	DrawCarry();	// 火钳(手に持っている時=鉄を咥える / そうでない時=左腰)
 }
 

@@ -101,6 +101,23 @@ FORGE - Credits / クレジット
   加工: 刀身と柄を分割・穴埋め・網格の細分化・粗坯(stage_0)と研ぐ前の形(stage_1)を生成・OBJ 化
   鋼・革の貼图 (steel_* / leather_*): Yughues 作の public domain 素材 (クレジット不要。感謝を込めて記載)
 
+- "Dwarf Base Models" by seek3d (使用者が itch.io から入手。2026-12-02 ゲームに接続)
+  https://seek3d.itch.io/dwarf-base-models
+  License: 同梱の Readme + License (Assets/Model/Dwarf/SOURCE_LICENSE.txt)。改造してゲームに組み込むのは可
+           (商用/非商用)。素材単体としての再配布・販売は不可。Mixamo の動作を素材として配布するのも不可
+  表記: Dwarf base model by seek3d; modified for FORGE. Original rig based on Mixamo.
+  使用箇所: 主人公の矮人 (Assets/Model/Dwarf/anim_title_hammer.fbx, Assets/Model/Dwarf/fp_arms.fbx)。今はタイトルで金床の向こうに立つ
+  加工: 鍛冶の服・顔の造形を追加、重みの修正、確認用の動作を焼き込み (ChatGPT + Blender。handoff/dwarf/ に記録)
+  ※ 公開リポジトリに FBX / blend を上げない (再配布に当たる)
+
+- 矮人の動作 "Idle" / "Victory Idle" (Adobe Mixamo, mixamo.com。2026-12-03 使用者が入手)
+  License: Mixamo の利用規約。ゲームに組み込んで使うのは可、動作のファイル単体の再配布は不可
+  使用箇所: Idle = 旧版の参照素材 (handoff/dwarf/anim_idle.fbx)
+            Victory Idle = 結算で剣の展示の横に立つ矮人 (Assets/Model/Dwarf/anim_victory_idle.fbx)
+            どちらも回転だけ借りて矮人の骨に当てる(リターゲット)
+  ※ タイトルの右腕の振り・握りは動作でなくコード(二関節の IK + 鎚のばね-ダンパの物理 + 指の曲げ。SceneForge/Dwarf.cpp)
+  ※ 2026-12-02 に一時使った "Warrior Idle" は右手を開く為やめた(ファイルは削除)
+
 ※ CC BY の表記は、ゲーム内では結果画面の下端に出している (HUD.cpp DrawResultUI)。動画・作品集では概要欄に書く。
 
 ■ 自作 / 生成した素材 / Made for this project

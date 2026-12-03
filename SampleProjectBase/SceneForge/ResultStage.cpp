@@ -1,4 +1,4 @@
-// Part of SceneForge: the result stage (direction C, 2026-11-09).
+﻿// Part of SceneForge: the result stage (direction C, 2026-11-09).
 // ASCII comments only (new file without BOM).
 //
 // One shot in the smithy, about 12 s, skippable with Confirm:
@@ -246,31 +246,51 @@ bool SceneForge::ResultSwordEnds(XMFLOAT3& grip, XMFLOAT3& tip)
 
 //--- One shot: close beside the blade, sliding from the tip to the hilt; then drawing back to the whole
 //    sword. The camera stays on the side of the forge fire, so it sees the face the fire lights.
-void SceneForge::ApplyResultCamera()
+//--- The shot's frame (shared by the camera and the dwarf standing in it, Dwarf.cpp): both ends of the sword as it
+//    LIES on the anvil (recorded at the start, not where it is now: the showcased sword is placed from the camera, so
+//    following it would chase our own tail), and the horizontal side the camera stands on (toward the fire = lit).
+void SceneForge::ResultShotBasis(XMVECTOR& grip, XMVECTOR& tip, XMVECTOR& side)
 {
-    CameraBase* cam = GetObj<CameraBase>("Camera");
-    if (!cam || !m_wpOk) { ApplyCamera(); return; }
-    // From where the sword LIES on the anvil (recorded at the start), not where it is now: the showcased
-    // sword is placed from the camera, so following it would chase our own tail.
-    const XMVECTOR grip = XMLoadFloat3(&m_resultAnvilPose.guard);
-    const XMVECTOR tip  = grip + XMLoadFloat3(&m_resultAnvilPose.dir) * SwordLength();
+    grip = XMLoadFloat3(&m_resultAnvilPose.guard);
+    tip  = grip + XMLoadFloat3(&m_resultAnvilPose.dir) * SwordLength();
     const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
     const XMVECTOR mid = XMVectorLerp(grip, tip, 0.5f);
-    const float len = XMVectorGetX(XMVector3Length(XMVectorSubtract(tip, grip)));
     const XMVECTOR along = XMVector3Normalize(XMVectorSubtract(tip, grip));
-    XMVECTOR side = XMVector3Cross(up, along);
+    side = XMVector3Cross(up, along);
     const float FLAT_EPS = 1e-6f;   // a blade standing straight up has no sideways direction
     side = (XMVectorGetX(XMVector3LengthSq(side)) > FLAT_EPS) ? XMVector3Normalize(side) : XMVectorSet(1, 0, 0, 0);
     float fire[3]; FireLightPos(fire);
     if (XMVectorGetX(XMVector3Dot(side, XMVectorSubtract(XMVectorSet(fire[0], fire[1], fire[2], 0), mid))) < 0.0f) side = XMVectorNegate(side);
+}
+
+//--- Where the shot ends (the wide shot, high above the blade looking down): also where the dwarf is placed from
+//    (Dwarf.cpp DwarfResultWorld), so he stands in the final frame whatever the anvil's layout.
+void SceneForge::ResultFarShot(XMVECTOR& eye, XMVECTOR& look)
+{
+    XMVECTOR grip, tip, side;
+    ResultShotBasis(grip, tip, side);
+    const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
+    const XMVECTOR mid = XMVectorLerp(grip, tip, 0.5f);
+    const float len = XMVectorGetX(XMVector3Length(XMVectorSubtract(tip, grip)));
+    eye = mid + side * (len * CAM_FAR_DIST_K) + up * (len * CAM_FAR_HEIGHT_K);
+    const XMVECTOR right = XMVector3Normalize(XMVector3Cross(up, XMVectorSubtract(mid, eye)));   // left-handed: up x forward = right
+    look = mid + right * (len * CAM_LOOK_SHIFT_K);
+}
+
+void SceneForge::ApplyResultCamera()
+{
+    CameraBase* cam = GetObj<CameraBase>("Camera");
+    if (!cam || !m_wpOk) { ApplyCamera(); return; }
+    XMVECTOR grip, tip, side;
+    ResultShotBasis(grip, tip, side);
+    const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
 
     // the slide: tip -> hilt
     const XMVECTOR p = XMVectorLerp(tip, grip, Ease(m_resultTime / RESULT_SLIDE_SEC));
     const XMVECTOR nearEye = p + side * CAM_NEAR_DIST + up * CAM_NEAR_HEIGHT;
-    // the wide shot (left-handed: up x forward = right)
-    const XMVECTOR farEye = mid + side * (len * CAM_FAR_DIST_K) + up * (len * CAM_FAR_HEIGHT_K);
-    const XMVECTOR right = XMVector3Normalize(XMVector3Cross(up, XMVectorSubtract(mid, farEye)));
-    const XMVECTOR farLook = mid + right * (len * CAM_LOOK_SHIFT_K);
+    // the wide shot
+    XMVECTOR farEye, farLook;
+    ResultFarShot(farEye, farLook);
     const float w = Ease((m_resultTime - RESULT_SLIDE_SEC) / RESULT_PULL_SEC);
     XMFLOAT3 eye, look;
     XMStoreFloat3(&eye,  XMVectorLerp(nearEye, farEye, w));

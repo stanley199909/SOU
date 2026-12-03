@@ -25,8 +25,9 @@ public:
 	void StartCovered();
 
 	// One-shot: fade out to black, run onBlack once at full black, then fade in.
+	// halfTime > 0 overrides m_halfTime for this one transition only (both halves).
 	// Ignored while another transition is still running.
-	void Transition(std::function<void()> onBlack);
+	void Transition(std::function<void()> onBlack, float halfTime = -1.0f);
 
 	void  Update(float dt);		// advance the fade; call every frame
 	void  Draw() const;			// draw the black overlay (no-op if fully clear)
@@ -40,6 +41,7 @@ private:
 	float m_target    = 0.0f;
 	bool  m_busy      = false;	// inside a Transition (out -> black -> in)
 	bool  m_didAction = false;	// onBlack already fired this transition
+	float m_curHalf   = -1.0f;	// this transition's half time (-1 = use m_halfTime)
 	std::function<void()> m_onBlack;
 };
 

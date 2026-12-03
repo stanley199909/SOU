@@ -76,6 +76,11 @@ public:
 		SimpleMath::Matrix Matrix;
 		SimpleMath::Matrix AnimationMatrix;
 		SimpleMath::Matrix OffsetMatrix;
+		SimpleMath::Matrix GlobalMatrix;			// このノードのモデル空間の姿勢(AnimationMatrix × 親)。道具を手に持たせる時に使う
+		std::string parentName;						// 親のノード名(根は空)。IK で局部の行列を逆算する時に使う
+		SimpleMath::Matrix BindMatrix;				// ノードの元の局部の行列(アニメーション無し = 指は伸びた姿勢)。ResetBoneToBind
+		aiVector3D  bindPosition{ 0, 0, 0 };		// ノードの元の(アニメーション無しの)位置・大きさ。
+		aiVector3D  bindScale{ 1, 1, 1 };			//   別の体格用に作られた動作を当てる時は、回転だけ借りて位置は自分の物を使う(リターゲット)
 		int			idx;
 		std::vector<WEIGHT> weights;				// このボーンが影響を与える頂点インデックス・ウェイト値
 	};
@@ -113,7 +118,24 @@ public:
 	void LoadAnimation(const char* FileName, const char* Name, bool flip);
 	void Draw(int texSlot = 0);
 	
-	void UpdateAnimation(const char* AnimationName, int Frame);
+	// アニメーションを秒で取る(2026-12-02: 旧版はフレーム番号で鍵を取っていた = フレームレートで速さが変わり、鍵の間も補間しなかった)。
+	//   seconds はループする(長さで割った余り)。位置は線形補間、回転は四元数の球面線形補間(Slerp)。
+	//   bindTranslation = true: 回転だけを動作から借り、位置は自分の骨の位置のまま(Mixamo の動作を体格の違う矮人へ当てる)。
+	//   名前の動作が無ければ Load したファイル自身の動作("" で指定)を探す。
+	void UpdateAnimation(const char* AnimationName, float seconds, bool bindTranslation = false, bool loop = true,
+		const char* blendFrom = nullptr, float fromSeconds = 0.0f, float blend = 1.0f);
+	float GetAnimationDuration(const char* AnimationName) const;	// 秒(無ければ 0)
+	bool  GetBoneGlobal(const char* boneName, DirectX::XMMATRIX& out) const;	// 骨のモデル空間の姿勢(UpdateAnimation の後)
+	// 骨をモデル空間で回す(pivot の周りに rotation)。IK(逆運動学)で動作の上から腕を直す為。2026-12-02
+	//   親の姿勢から局部の行列を逆算して書き換える。子の骨は RefreshPose で付いて来る
+	bool  RotateBoneGlobal(const char* boneName, DirectX::FXMMATRIX rotation, DirectX::FXMVECTOR pivot);
+	void  RefreshPose();	// 骨の局部の行列から全体の姿勢を計算し直し、シェーダーへ送る(RotateBoneGlobal の後)
+	bool  ResetBoneToBind(const char* boneName);	// 骨の局部をアニメーション無しの姿勢へ戻す(動作の上から手で姿勢を作る前に)
+	bool  ScaleBoneLocal(const char* boneName, float scale);	// 骨を自分の位置で縮める(子も一緒に)。一人称で頭を畳む
+	bool  TranslateBoneGlobal(const char* boneName, DirectX::FXMVECTOR offset);	// 骨をモデル空間で平行に動かす(腰を沈める等)。子は RefreshPose で付いて来る
+	void  BindBones() const;	// 骨の行列(b5)を頂点シェーダーへ置く(蒙皮の描画の前に)
+	bool  IsSkinned() const { return m_skinned; }
+	DirectX::XMFLOAT4 GetMaterialDiffuse(size_t i) const { return i < m_materials.size() ? m_materials[i].diffuse : DirectX::XMFLOAT4(1, 1, 1, 1); }
 	void UpdateBoneMatrix(const aiNode* node, const Matrix& matrix);
 
 	void RemakeVertex(int vtxSize, const std::function<void(RemakeInfo& data)>& func);
@@ -143,6 +165,8 @@ private:
 	std::unordered_map<std::string, BONE> m_Bone;			// ボーンデータ（名前で参照）
 	ID3D11Buffer* m_BoneCombMtxCBuffer = nullptr;						// 定数バッファ
 	std::unordered_map<std::string, const aiScene*> m_Animation;
+	bool m_skinned = false;			// 骨の重みを持つメッシュがある(蒙皮で描く)
+	const aiAnimation* FindAnimation(const char* name) const;
 
 private:
 	Meshes m_meshes;

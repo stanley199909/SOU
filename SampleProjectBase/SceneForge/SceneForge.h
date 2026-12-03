@@ -192,6 +192,7 @@ private:
 	DirectX::XMFLOAT3 HammerStrikePoint();				// ハンマーの頭の真下の鉄の上面(打撃の火花の出る所)
 	DirectX::XMFLOAT3 m_lastStrikeOrigin = { 0, 0, 0 };	// 最後に打撃の火花が出た点(F4「道具の箱」で十字を描く)
 	DirectX::XMFLOAT3 m_hammerHeadLocal = { 0, 0, 0 };	// ハンマーの頭の中心(モデル空間。初回に頂点から求めて覚える)
+	DirectX::XMFLOAT3 m_hammerGripEndLocal = { 0, 0, 0 };	// 柄の端(頭と反対の端の帯の中心。モデル空間)。矮人の手が握る所の基準(Dwarf.cpp)
 	bool  m_hammerHeadReady = false;
 	std::vector<DirectX::XMFLOAT3> m_hammerHeadVerts;	// 頭の頂点(モデル空間)。構えた向きで一番低い点 = 打つ面(FindHammerHeadLocal が埋める)
 	DirectX::XMFLOAT3 FindHammerHeadLocal(Model* hammer);	// 長軸の両端で断面の広い方 = 頭
@@ -1106,6 +1107,8 @@ private:
 	void  UpdateResultStage(float tick);		// 時間・音・音楽の一拍・称号の着地
 	void  SkipResultStage();					// 決定: 最後(称号が出た所)まで飛ばす
 	void  ApplyResultCamera();					// 1つの鏡頭(切っ先 → 柄 → 全体)
+	void  ResultShotBasis(DirectX::XMVECTOR& grip, DirectX::XMVECTOR& tip, DirectX::XMVECTOR& side);	// 結算の鏡頭の基準(金床の上の剣の両端 + カメラが立つ横の向き)。矮人の立ち位置も同じ物を使う
+	void  ResultFarShot(DirectX::XMVECTOR& eye, DirectX::XMVECTOR& look);	// 結算の鏡頭の最後の引き(高い所から見下ろす)。矮人の立ち位置もここから
 	void  DrawResultGlint();					// 刀身を走る光(加算。3D)
 	bool  ResultSwordEnds(DirectX::XMFLOAT3& grip, DirectX::XMFLOAT3& tip);	// 金床の上の剣の柄側の端と切っ先(ワールド)
 	static constexpr float RESULT_ROW_MIN_SEC = 0.5f;	// これより短い工程は記録に載せない(最初の加熱は開始時に済んでいる)
@@ -1372,26 +1375,57 @@ private:
 	float m_qualitySum  = 0.0f;
 	int   m_strikeCount = 0;
 
-	static constexpr float TITLE_INTERVAL = 1.0f;	// タイトルで自動的に叩く間隔(秒)
-	static constexpr float TITLE_WINDUP   = 0.45f;	// 叩く前に鎚を振りかぶる時間(秒。間隔の終わりのこの間だけ持ち上げる)
 	static constexpr float TITLE_STRIKE_VOLUME = 0.6f;	// タイトルの自動打撃の金床音(ゲーム中の打撃より控えめ)
 
 	//--- タイトル画面 = ゲーム世界そのもの(別の絵ではない)。固定の標題カメラから、金床で鎚が打ち続ける様子を映す。
 	//    SPACE → ロゴが淡出しながら、カメラが標題の位置から金床の工位へゆっくり移る(導入運鏡)→ 鍛打から開始。
 	float m_titleCamPos[3]  = { 0.2f, 1.9f, -4.8f };	// 標題カメラの位置(F4「今の視点をタイトルのカメラにする」で取景→forge_tuning.txt に保存)
-	float m_titleCamLook[3] = { 0.2f, 1.1f,  0.3f };	// 標題カメラの注視点
-	float m_titleIntroTime  = 3.0f;					// ロゴが消えた後、標題→金床へカメラが移る時間(秒。長い=ゆっくり)
-	float m_logoFadeTime    = 1.0f;					// SPACE 後、ロゴが線形に淡出する時間(秒)。カメラはこの後に動き出す
-	//    導入の段階(ユーザーの演出指示: 一つ終わってから次へ):
-	//      LogoFade   : ロゴ(と開始プロンプト)が淡出 + 効果音。まだタイトル(鎚は打ち続ける)。
-	//      CameraMove : カメラが金床へ移る。タイトル BGM はカメラの進みに合わせて音量 1→0。HUD はまだ出さない。
+	float m_titleCamLook[3] = { 0.2f, 1.1f,  0.3f };	// 標題カメラの注視点(矮人が読めない時だけ使う固定カメラ)
+	//--- タイトルの鏡頭(2026-12-03 ユーザーの絵 + 合意)。3つを順に流し、各々の終わりの m_titleShotFade 秒で黒くなって次へ。
+	//    鏡頭1 = 中景・横移動(トラック): 矮人を真横から撮り、矮人の向く方(金床の方 = 画面の左)へ平行に動く
+	//    鏡頭2 = 特写・押し込み(ドリーイン): 金床の面の高さから、鎚の当たる点へゆっくり寄る(火花)
+	//    鏡頭3 = 遠景・引き + 上昇(プルバック + クレーンアップ): 炉の炭の寄りから、後ろ・上へ退いて鍛冶場全体を見せる
+	//    位置は全部「起点(anchor)」からの相対で、軸は3つとも同じ: 矮人の真横から見た画面の 右(x)・上(y)・手前(z)。
+	//    右 = 矮人の向く方の逆(矮人は画面の左を向く)/ 手前 = 鏡頭1のカメラが居る側。金床・矮人・炉を動かしても構図は付いて来る。
+	enum class ShotAnchor { DwarfFeet, Strike, Coal };	// 矮人の足元(床) / 鎚の当たる点(鉄の上)/ 炉の火床
+	struct TitleShot
+	{
+		ShotAnchor anchor;
+		float eye0[3], eye1[3];		// カメラ: 始め → 終わり(m。右・上・手前)
+		float look0[3], look1[3];	// 注視点: 始め → 終わり
+		float sec;					// 長さ(秒。明ける・暗くなる時間を含む)
+	};
+	static constexpr int TITLE_SHOTS = 3;
+	TitleShot m_titleShots[TITLE_SHOTS] = {
+		{ ShotAnchor::DwarfFeet, { -0.5f, 1.0f, 2.4f }, { -3.0f, 1.0f, 2.4f }, { -0.5f, 0.8f, 0.0f }, { -3.0f, 0.8f, 0.0f }, 9.0f },
+		{ ShotAnchor::Strike,    { -0.25f, 0.06f, 1.2f }, { -0.1f, 0.04f, 0.55f }, { 0.0f, 0.05f, 0.0f }, { 0.0f, 0.03f, 0.0f }, 7.0f },
+		{ ShotAnchor::Coal,      { 0.0f, 0.3f, 0.9f }, { -0.8f, 1.7f, 4.5f }, { 0.0f, 0.0f, 0.0f }, { -0.4f, 0.3f, 0.0f }, 10.0f },
+	};
+	int   m_titleShotIdx = 0;		// 今の鏡頭
+	bool  m_titleShotHold = false;	// F5: 今の鏡頭だけを繰り返す(調整用。保存しない)
+	int   m_titleShotEdit = 0;		// F5: 調整している鏡頭
+	float TitleShotLen(int i) const;
+	float m_titleShotFade = 1.2f;	// 鏡頭の終わりに黒くなる / 次の鏡頭の始めに明ける時間(秒)
+	float m_titleShotTime = 0.0f;	// 今の鏡頭の経過(秒)
+	float m_titleShotBlack = 0.0f;	// 今の黒さ(0..1)。SPACE の導入が始まったら 0 へ戻す
+	void  UpdateTitleShot(float tick);
+	bool  TitleShotFrame(DirectX::XMFLOAT3& eye, DirectX::XMFLOAT3& look);	// 今の鏡頭の位置と注視点。矮人が無ければ false
+	float m_introFadeSec = 2.5f;	// 開始・終了の過場で画面が黒くなる / 明ける時間(各秒)。他の転場(1秒)とは別。BGM のクロスフェードは この2倍。F5 / introfade
+	void  BeginIntro();		// 決定 → 画面が黒くなる裏でゲームを開始(Title.cpp)
+	void  StartFromTitle();	// 真っ黒の瞬間: ゲームを開始し、工位の視点へ即座に入る
+	void  QuitWithFade();	// 画面が黒くなり切ってからゲームを終了する
+	float m_logoFadeTime    = 1.0f;					// 決定後、ロゴが線形に淡出する時間(秒)。黒幕と同時に進む
+	//    導入の段階(2026-12-03 から画面が黒くなる過場):
+	//      LogoFade   : 黒幕が下りる + ロゴとタイトル BGM が消える。まだタイトル(鎚は打ち続ける)。
+	//      Arrive     : 真っ黒の瞬間にゲーム開始。工位へ入る過渡は黒の裏で即座に終わる。
 	//      到着       : タイトル BGM を止め、ゲーム BGM を開始 → None(鍛打の操作開始)。
-	enum class IntroPhase { None, LogoFade, CameraMove };
+	enum class IntroPhase { None, LogoFade, Arrive };
 	IntroPhase m_introPhase = IntroPhase::None;
 	float m_introTimer = 0.0f;						// LogoFade の経過秒
 	static constexpr float TITLE_BGM_VOLUME     = 0.40f;	// タイトル BGM の音量(淡出はここから 0 へ)
 	static constexpr float PLAY_BGM_VOLUME      = 0.45f;	// ゲーム中 BGM の音量
-	int   m_playBgm     = -1;	// 今鳴らしているゲーム中BGM(Audio::SoundId, -1 = まだ無し = Stop は何もしない)。FinishIntro が決め、止める所はこれを止める
+	int   m_playBgm     = -1;	// 今鳴らしているゲーム中BGM(Audio::SoundId, -1 = まだ無し = Stop は何もしない)。BeginIntro が決め、止める所はこれを止める
+	float m_bgmCrossTime = -1.0f;	// タイトル→ゲームの BGM クロスフェードの経過(秒)。-1 = していない(Title.cpp UpdateIntro)
 	static constexpr float TITLE_FADE_SE_VOLUME = 1.0f;		// ロゴ淡出の効果音の音量
 	// メニューの音量(2026-11-02)
 	static constexpr float UI_MOVE_VOLUME    = 0.5f;
@@ -1402,11 +1436,45 @@ private:
 	const int* m_menuSoundOf  = nullptr;	// 今開いているメニューの選択の変数(UpdateMenuSounds)
 	int        m_menuSoundSel = 0;			// その前のフレームの値
 	void  UpdateMenuSounds();				// 選ぶ項目が変わったら鳴らす(キーでもマウスでも、ここ1か所で検出)
-	void  UpdateIntro(float tick);					// 導入の段階を進める(LogoFade→CameraMove、BGM の淡出)
+	void  UpdateIntro(float tick);					// 導入の段階を進める(黒幕が下りる間にタイトル BGM を消す)
 	void  FinishIntro();							// 金床に着いた: BGM を切り替えて導入を終える
 	void  ApplyTitleCamera();						// 標題カメラを適用
 	void  ResetTitleStage();						// タイトルの舞台: 金床の上に新しい熱い鉄(起動時/結果→タイトル)
+	static constexpr float DWARF_CLIP_FPS = 30.0f;
+	static constexpr float TITLE_CONTACT_TIME = 32.0f / DWARF_CLIP_FPS; // Authored contact frame, zero-based.
 	void  UpdateTitleHammer(float tick);			// タイトル: 鎚が一定間隔で振りかぶって打つ(火花+金床音)
+	// --- 矮人の主人公(Dwarf.cpp)。今はタイトルで金床の工位に立ち、鎚で打つ。2026-12-02
+	void  LoadDwarf();
+	void  UpdateDwarf(float tick);
+	void  DrawDwarf();
+	DirectX::XMMATRIX DwarfWorld();			// 今の場面の立ち位置(タイトル = 金床の工位 / 結算 = DwarfResultWorld)
+	DirectX::XMMATRIX DwarfResultWorld();	// 結算: 剣の展示の横(鏡頭の引きの構図で金床の向こう)
+	float m_dwarfResultScreen[2] = { 0.30f, 0.50f };	// 結算: 足元を置く画面の位置(左上 0,0 … 右下 1,1。最後の引きの鏡頭で。F5)
+	void  DwarfLookAtCamera(DirectX::FXMVECTOR eyeWorld);	// 胸・首・頭を少しずつ回してカメラを見上げる
+	static constexpr float DWARF_LOOK_MAX = 1.0f;	// 見上げる角の上限(rad)
+	bool DwarfFirstPerson() const;
+	bool DwarfToolWorld(DirectX::XMMATRIX& world);
+	// 金床の一人称の腕: 2026-12-03 ユーザー判断で保留(F5 で見えず、今は難しい)。他が全部できてから再開する。
+	// コードは残すが、F5 の切替と forge_tuning.txt の dwarfViewArms は外した = 常に OFF
+	bool m_dwarfFpOn = false;
+	float m_dwarfHammerRoll = DirectX::XM_PI;	// タイトルの鎚を柄の軸の周りに回す角(rad)。2026-12-03 F5: 逆さに握っていた = 半回転。F5 / dwarfTools
+	float m_dwarfTongsOff[3] = { 0.20f, 0.05f, 0.0f };	// タイトルの火钳を下げる左腿の点(m): 外へ・上へ・前へ(左股関節の骨から)。F5 / dwarfTools
+	float m_dwarfTitleYaw = -0.6f;	// タイトル: 鎚の当たる点を中心に矮人を回す角(rad)。0 = 鉄の長さの向きに立つ = 鉄が腹を貫く(2026-12-03 F5)。− = 鉄が矮人の左(火钳の側)を通る。F5 / dwarfTools
+	float DwarfScale() const;
+	void FitTitleHammer();
+	float m_fpReach = 0.0f; // Blend camera-relative placement toward the physical contact.
+	float m_fpArmSize = 0.80f; // Viewmodel proportion, independent of target depth.
+	float m_titleTempo = 1.0f; // Playback and contact marker share this rate.
+	float m_titleFitWindow = 0.24f; // Seconds around contact influenced by arm IK.
+	Model* m_fpArms = nullptr;
+	float m_fpReleaseCharge = 0.0f;
+	float m_fpRecoilTime = -1.0f; // Negative while outside the recoil clip.
+	Model* m_dwarf = nullptr;
+	float m_dwarfTime = 0.0f;				// 動作の時刻(秒。ループ)
+	float m_dwarfModelHeight = 0.0f;		// モデル空間の背丈(頭の先〜つま先の骨。LoadDwarf で測る)
+	float m_dwarfToeY = 0.0f;				// モデル空間のつま先の高さ(足を床に付ける)
+	float m_dwarfYaw = DirectX::XM_PI;		// モデルの正面のずれ(rad。F5 / forge_tuning.txt の dwarf)。この FBX は -Z が正面 = 半回転(2026-12-02 F5: 背中を向けていた)
+	static constexpr float DWARF_TOP_ABOVE_EYE = 0.12f;	// 目から頭の先までの高さ(m)= 背丈 = m_walkEyeH + これ
 	void  UpdateHammerFollow(float tick);			// 鎚の横位置(XZ)を照準点へ平滑追従(タイトル/鍛造で共用)
 	void  DrawTitleLogo(float alpha);				// ロゴ「FORGE」(左上。alpha で淡出)
 
@@ -1432,7 +1500,7 @@ private:
 	};
 	std::vector<TrackerRow> m_trackerRows;			// 配方の工程と同じ数(UpdateTracker が合わせる)
 	void  UpdateTracker();							// 各行の completed を判定し、切り替わりを検出(毎フレーム)
-	bool  PlayHudVisible() const { return m_introPhase != IntroPhase::CameraMove && m_shotMode == ShotMode::Normal; }	// 遊び中の HUD が画面に出ているか(DrawUI と UpdateTracker が同じ判定を使う)
+	bool  PlayHudVisible() const { return m_introPhase != IntroPhase::Arrive && m_shotMode == ShotMode::Normal; }	// 遊び中の HUD が画面に出ているか(DrawUI と UpdateTracker が同じ判定を使う)
 	//--- 撮影モード(2026-10-23 宣伝映像の撮影用。H で順に切替): 操作の UI を隠し、ゲームの効果(火花・蒸気・剣閃・揺れ)だけを残す。
 	//    UI の効果音(工程リストの鉛筆/消しゴム・工程の札)も PlayHudVisible に従って鳴らない。BGM は M(SceneRoot)で別に消す。
 	enum class ShotMode { Normal, Clean, CleanNoBanner, Count };	// 普通 / UI なし(「一刀両断」は出す) / UI なし+「一刀両断」も無し

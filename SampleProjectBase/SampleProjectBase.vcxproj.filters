@@ -231,6 +231,9 @@
     <ClCompile Include="SceneForge\InteractiveGrass.cpp">
       <Filter>ソース ファイル\App\Scene\SceneForge</Filter>
     </ClCompile>
+    <ClCompile Include="SceneForge\Dwarf.cpp">
+      <Filter>ソース ファイル\App\Scene\SceneForge</Filter>
+    </ClCompile>
     <ClCompile Include="SceneForge\Title.cpp">
       <Filter>ソース ファイル\App\Scene\SceneForge</Filter>
     </ClCompile>
@@ -631,6 +634,9 @@
     </FxCompile>
     <FxCompile Include="Shaders\PS_Water.hlsl">
       <Filter>リソース ファイル\PixelShader</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\VS_Skinned.hlsl">
+      <Filter>リソース ファイル\VertexShader</Filter>
     </FxCompile>
     <FxCompile Include="Shaders\VS_Wall.hlsl">
       <Filter>リソース ファイル\VertexShader</Filter>

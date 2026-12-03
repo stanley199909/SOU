@@ -67,6 +67,9 @@ namespace LitRender
 	          const DirectX::XMFLOAT4& hotSpot = DirectX::XMFLOAT4(0, 0, 0, 0), float hot = 0.0f);
 	// 自前で作ったメッシュ(試し切りで切った断片など)を同じ光と材質で描く。頂点は位置・法線・UV(VS_Wall の入力と同じ並び)
 	// fadeOut 0..1 = 消えていく途中(網目状に画素を間引く = スクリーンドア透過。不透明のまま描けるので並べ替え不要)。試し切りの断片が消える時
+	// 骨で動く(蒙皮の)モデルを同じ光と材質で描く(矮人。2026-12-02)。先に model->UpdateAnimation で骨の行列を作っておく。
+	//   部品ごとの色 = mat の色 × FBX の材質色(画像の無い部品は白い画像に色を掛ける)
+	void DrawSkinned(Model* model, DirectX::FXMMATRIX world, CameraBase* camera, const PropMaterial& material);
 	// reveal = 生え戻る部分を断面から外へ少しずつ見せる板(ワールド。nullptr = 全部描く)
 	void DrawMesh(MeshBuffer* mesh, Texture* baseColor, DirectX::FXMMATRIX world, CameraBase* camera, const PropMaterial& material, float highlight = 0.0f, float fadeOut = 0.0f,
 	              const RevealSlab* reveal = nullptr);

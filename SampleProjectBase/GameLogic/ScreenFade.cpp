@@ -9,20 +9,23 @@ void ScreenFade::StartCovered()
 	m_busy      = false;
 	m_didAction = false;
 	m_onBlack   = nullptr;
+	m_curHalf   = -1.0f;
 }
 
-void ScreenFade::Transition(std::function<void()> onBlack)
+void ScreenFade::Transition(std::function<void()> onBlack, float halfTime)
 {
 	if (m_busy) return;			// one transition at a time
 	m_busy      = true;
 	m_didAction = false;
 	m_onBlack   = std::move(onBlack);
 	m_target    = 1.0f;			// first: fade out to black
+	m_curHalf   = halfTime;
 }
 
 void ScreenFade::Update(float dt)
 {
-	float step = (m_halfTime > 1e-4f) ? dt / m_halfTime : 1.0f;
+	const float half = (m_busy && m_curHalf > 0.0f) ? m_curHalf : m_halfTime;
+	float step = (half > 1e-4f) ? dt / half : 1.0f;
 	m_alpha = Lerp::MoveTowards(m_alpha, m_target, step);
 
 	if (!m_busy) return;
@@ -37,6 +40,7 @@ void ScreenFade::Update(float dt)
 	{
 		m_busy    = false;
 		m_onBlack = nullptr;
+		m_curHalf = -1.0f;
 	}
 }
 

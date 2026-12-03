@@ -122,6 +122,10 @@ bool Model::Load(const char* file, float scaleBase, bool flip, bool simpleMode)
 		data.second.idx = num;
 		num++;
 	}
+	// 骨の行列の入れ物(CBBoneCombMatrix)の数を超えるとシェーダーへ渡せない(全ノードを骨として数えるので骨の数より多い)
+	const size_t MAX_BONE_MATRICES = sizeof(CBBoneCombMatrix) / sizeof(XMFLOAT4X4);
+	if (m_Bone.size() > MAX_BONE_MATRICES)
+		DebugLog::log(DebugLog::ERROR_LOG, "too many nodes for the bone matrix buffer: ", file);
 
 	// メッシュの作成
 	aiVector3D zero(0.0f, 0.0f, 0.0f);
@@ -187,17 +191,32 @@ bool Model::Load(const char* file, float scaleBase, bool flip, bool simpleMode)
 		std::vector<BONE> boneList = GetBoneInfo(m_pScene->mMeshes[i]);
 
 		// 頂点情報にボーン情報紐づけ
+		// 1頂点は骨4本まで(頂点の型が4つ分)。5本目以降は、今入っている一番軽い物より重ければ入れ替える
+		// = 影響の大きい4本を残す。最後に重みの合計を 1 へ戻す(2026-12-02: 矮人は最大7本。旧版は書いた後で assert していた)
+		const int MAX_INFLUENCES = 4;
 		for (auto& bone : boneList)
 		{
 			for (auto& w : bone.weights)
 			{
-				int& idx = vtx[w.vertexindex].boneCount;
-				vtx[w.vertexindex].boneIndex[idx] = m_Bone[w.bonename].idx;		// indexをセット
-				vtx[w.vertexindex].boneWeight[idx] = w.weight;					// weight値をセット
-				//ボーンの配列番号をセット
-				idx++;
-				assert(idx <= 4);
+				Vertex& v = vtx[w.vertexindex];
+				int slot = v.boneCount;
+				if (slot >= MAX_INFLUENCES)
+				{
+					slot = 0;
+					for (int k = 1; k < MAX_INFLUENCES; ++k) if (v.boneWeight[k] < v.boneWeight[slot]) slot = k;
+					if (v.boneWeight[slot] >= w.weight) continue;	// 今の4本の方が重い
+				}
+				else v.boneCount++;
+				v.boneIndex[slot]  = m_Bone[w.bonename].idx;
+				v.boneWeight[slot] = w.weight;
+				m_skinned = true;
 			}
+		}
+		for (Vertex& v : vtx)
+		{
+			float sum = 0.0f;
+			for (int k = 0; k < v.boneCount; ++k) sum += v.boneWeight[k];
+			if (sum > 0.0f) for (int k = 0; k < v.boneCount; ++k) v.boneWeight[k] /= sum;
 		}
 
 		// インデックスの作成
@@ -495,6 +514,13 @@ float4 main(PS_IN pin) : SV_TARGET
 void Model::CreateBone(const aiNode* node)
 {
 	BONE bone;
+	// アニメーションの無いノード(アーマチュア・FBX の軸合わせのノード等)は元の変換のまま。
+	//   旧版は単位行列で始めていた = 動作の通道が無いノードの回転・大きさが消えた
+	bone.AnimationMatrix = aiMtxToDxMtx(node->mTransformation);
+	bone.BindMatrix = bone.AnimationMatrix;
+	aiQuaternion bindRot;
+	node->mTransformation.Decompose(bone.bindScale, bindRot, bone.bindPosition);
+	if (node->mParent) bone.parentName = node->mParent->mName.C_Str();
 
 	m_Bone[node->mName.C_Str()] = bone;
 	DebugLog::log(DebugLog::INFO_LOG,"BoneName = ", node->mName.C_Str());
@@ -506,78 +532,192 @@ void Model::CreateBone(const aiNode* node)
 
 }
 
-// アニメーション更新
-void Model::UpdateAnimation(const char* AnimationName, int Frame)
+// アニメーションを名前で探す。LoadAnimation で読んだ別ファイルの動作が先、無ければモデル自身のファイルの動作
+//   (FBX に焼き込まれた動作。名前が "" か、ファイル内の動作名と一致する時)
+const aiAnimation* Model::FindAnimation(const char* name) const
 {
-	if (m_Animation.count(AnimationName) == 0) return;
-	if (!m_Animation[AnimationName]->HasAnimations()) return;
+	auto it = m_Animation.find(name ? name : "");
+	if (it != m_Animation.end() && it->second && it->second->HasAnimations()) return it->second->mAnimations[0];
+	if (m_pScene && m_pScene->HasAnimations())
+	{
+		if (!name || !name[0]) return m_pScene->mAnimations[0];
+		for (unsigned int i = 0; i < m_pScene->mNumAnimations; ++i)
+			if (strcmp(m_pScene->mAnimations[i]->mName.C_Str(), name) == 0) return m_pScene->mAnimations[i];
+	}
+	return nullptr;
+}
 
-	Matrix rootMatrix;
-	// SRTから行列を生成
-	Vector3 scale = { 1.0f, 1.0f, 1.0f };		// 20231231 DX化
-	Vector3 position = { 0.0f, 0.0f, 0.0f };	// 20231231 DX化
-	Quaternion rotation;						// 20231231 DX化
-	rotation.x = 0.0f;							// 20231231 DX化
-	rotation.y = 0.0f;							// 20231231 DX化
-	rotation.z = 0.0f;							// 20231231 DX化
-	rotation.w = 1.0f;							// 20231231 DX化
+namespace
+{
+	// 1秒あたりの tick。FBX が 0 を入れて来る事がある(Assimp の慣習で 25 とみなす)
+	const double ASSIMP_DEFAULT_TICKS_PER_SECOND = 25.0;
+	double TicksPerSecond(const aiAnimation* a) { return (a->mTicksPerSecond > 0.0) ? a->mTicksPerSecond : ASSIMP_DEFAULT_TICKS_PER_SECOND; }
 
-	Matrix scalemtx = Matrix::CreateScale(scale.x, scale.y, scale.z);					// 20231231 DX化
-	Matrix rotmtx = Matrix::CreateFromQuaternion(rotation);								// 20231231 DX化
-	Matrix transmtx = Matrix::CreateTranslation(position.x, position.y, position.z);	// 20231231 DX化
+	// 時刻 t(tick)を挟む2つの鍵の番号と、その間の割合 0..1。鍵が1つなら両方 0
+	template<class Key> void FindKeys(const Key* keys, unsigned int n, double t, unsigned int& a, unsigned int& b, float& f)
+	{
+		a = b = 0; f = 0.0f;
+		if (n <= 1) return;
+		if (t <= keys[0].mTime) return;
+		if (t >= keys[n - 1].mTime) { a = b = n - 1; return; }
+		unsigned int lo = 0, hi = n - 1;	// 二分探索: keys[lo].mTime <= t < keys[hi].mTime
+		while (hi - lo > 1) { const unsigned int mid = (lo + hi) / 2; if (keys[mid].mTime <= t) lo = mid; else hi = mid; }
+		a = lo; b = hi;
+		const double span = keys[b].mTime - keys[a].mTime;
+		f = (span > 0.0) ? (float)((t - keys[a].mTime) / span) : 0.0f;
+	}
+}
 
-	rootMatrix = scalemtx * rotmtx * transmtx;							// 20231231 DX化
+float Model::GetAnimationDuration(const char* name) const
+{
+	const aiAnimation* a = FindAnimation(name);
+	return a ? (float)(a->mDuration / TicksPerSecond(a)) : 0.0f;
+}
 
-	//アニメーションデータからボーンマトリクス算出
-	aiAnimation* animation = m_Animation[AnimationName]->mAnimations[0];
+// アニメーション更新(秒で取る。鍵の間は補間する)
+void Model::UpdateAnimation(const char* AnimationName, float seconds, bool bindTranslation, bool loop, const char* blendFrom, float fromSeconds, float blend)
+{
+	const aiAnimation* animation = FindAnimation(AnimationName);
+	if (!animation || !m_pScene) return;
+
+	// 時刻(tick)。ループ = 長さで割った余り
+	double t = seconds * TicksPerSecond(animation);
+	if (loop && animation->mDuration > 0.0) { t = fmod(t, animation->mDuration); if (t < 0.0) t += animation->mDuration; }
+	const aiAnimation* source = blendFrom ? FindAnimation(blendFrom) : nullptr;
+	const double sourceTime = source ? fromSeconds * TicksPerSecond(source) : 0.0;
 
 	for (unsigned int c = 0; c < animation->mNumChannels; c++)
 	{
-		aiNodeAnim* nodeAnim = animation->mChannels[c];
+		const aiNodeAnim* nodeAnim = animation->mChannels[c];
+		auto found = m_Bone.find(nodeAnim->mNodeName.C_Str());
+		if (found == m_Bone.end()) continue;	// このモデルに無い骨(別の骨組み用の動作の余分な骨)
+		BONE* bone = &found->second;
 
-		BONE* bone = &m_Bone[nodeAnim->mNodeName.C_Str()];
-		int f;
+		unsigned int a, b; float f;
+		aiQuaternion rot(1.0f, 0.0f, 0.0f, 0.0f);
+		if (nodeAnim->mNumRotationKeys > 0)
+		{
+			FindKeys(nodeAnim->mRotationKeys, nodeAnim->mNumRotationKeys, t, a, b, f);
+			aiQuaternion::Interpolate(rot, nodeAnim->mRotationKeys[a].mValue, nodeAnim->mRotationKeys[b].mValue, f);	// Slerp
+			rot.Normalize();
+		}
+		aiVector3D pos = bone->bindPosition;
+		if (!bindTranslation && nodeAnim->mNumPositionKeys > 0)
+		{
+			FindKeys(nodeAnim->mPositionKeys, nodeAnim->mNumPositionKeys, t, a, b, f);
+			pos = nodeAnim->mPositionKeys[a].mValue + (nodeAnim->mPositionKeys[b].mValue - nodeAnim->mPositionKeys[a].mValue) * f;
+		}
+		// A partial backswing starts from the actual release pose. The two
+		// clips share a rig but the importer may reorder their channels.
+		if (source && blend < 1.0f)
+		{
+			const aiNodeAnim* from = (c < source->mNumChannels) ? source->mChannels[c] : nullptr;
+			if (!from || from->mNodeName != nodeAnim->mNodeName)
+			{
+				from = nullptr;
+				for (unsigned int i = 0; i < source->mNumChannels; ++i)
+					if (source->mChannels[i]->mNodeName == nodeAnim->mNodeName) { from = source->mChannels[i]; break; }
+			}
+			if (from && from->mNumRotationKeys)
+			{
+				FindKeys(from->mRotationKeys, from->mNumRotationKeys, sourceTime, a, b, f);
+				aiQuaternion start, mixed;
+				aiQuaternion::Interpolate(start, from->mRotationKeys[a].mValue, from->mRotationKeys[b].mValue, f);
+				aiQuaternion::Interpolate(mixed, start, rot, blend);
+				rot = mixed.Normalize();
+			}
+			if (from && !bindTranslation && from->mNumPositionKeys)
+			{
+				FindKeys(from->mPositionKeys, from->mNumPositionKeys, sourceTime, a, b, f);
+				const aiVector3D start = from->mPositionKeys[a].mValue + (from->mPositionKeys[b].mValue - from->mPositionKeys[a].mValue) * f;
+				pos = start + (pos - start) * blend;
+			}
+		}
+		const aiVector3D& scl = bone->bindScale;	// 大きさの鍵は使わない(骨の大きさは変えない)
 
-		f = Frame % nodeAnim->mNumRotationKeys;				//簡易実装
-		aiQuaternion rot = nodeAnim->mRotationKeys[f].mValue;
-
-		f = Frame % nodeAnim->mNumPositionKeys;				//簡易実装
-		aiVector3D pos = nodeAnim->mPositionKeys[f].mValue;
-
-		// SRTから行列を生成
-		Vector3 scale = { 1.0f, 1.0f, 1.0f };				// 20231231 DX化
-		Vector3 position = { pos.x, pos.y, pos.z };			// 20231231 DX化
-		Quaternion rotation;								// 20231231 DX化
-		rotation.x = rot.x;									// 20231231 DX化
-		rotation.y = rot.y;									// 20231231 DX化
-		rotation.z = rot.z;									// 20231231 DX化
-		rotation.w = rot.w;									// 20231231 DX化
-
-		Matrix scalemtx = Matrix::CreateScale(scale.x, scale.y, scale.z);					// 20231231 DX化
-		Matrix rotmtx = Matrix::CreateFromQuaternion(rotation);								// 20231231 DX化
-		Matrix transmtx = Matrix::CreateTranslation(position.x, position.y, position.z);	// 20231231 DX化
-
-		bone->AnimationMatrix = scalemtx * rotmtx * transmtx;								// 20231231 DX化
+		Matrix scalemtx = Matrix::CreateScale(scl.x, scl.y, scl.z);
+		Matrix rotmtx   = Matrix::CreateFromQuaternion(Quaternion(rot.x, rot.y, rot.z, rot.w));
+		Matrix transmtx = Matrix::CreateTranslation(pos.x, pos.y, pos.z);
+		bone->AnimationMatrix = scalemtx * rotmtx * transmtx;
 	}
 
-	UpdateBoneMatrix(m_pScene->mRootNode, rootMatrix);
+	RefreshPose();
+}
 
-	// 定数バッファに書き込むための情報を生成
+void Model::RefreshPose()
+{
+	if (!m_pScene) return;
+	UpdateBoneMatrix(m_pScene->mRootNode, Matrix());	// Matrix() = 単位行列(Matrix::Identity は SimpleMath の .cpp が無くリンクできない)
+
+	// 定数バッファに書き込むための情報を生成(入れ物の数を超える分は捨てる = 書き込みが溢れない)
+	const size_t MAX_BONE_MATRICES = sizeof(CBBoneCombMatrix) / sizeof(XMFLOAT4X4);
 	m_bonecombmtxcontainer.clear();
-	m_bonecombmtxcontainer.resize(m_Bone.size());
-	for (auto data : m_Bone) {
-		m_bonecombmtxcontainer[data.second.idx] = data.second.Matrix;
-	}
-
-	// 20230909 転置
-	/*for (auto& bcmtx : m_bonecombmtxcontainer)
-	{
-		// 転置する
-		bcmtx.Transpose();
-	}*/
+	m_bonecombmtxcontainer.resize(m_Bone.size() < MAX_BONE_MATRICES ? m_Bone.size() : MAX_BONE_MATRICES);
+	for (auto& data : m_Bone)
+		if (data.second.idx >= 0 && (size_t)data.second.idx < m_bonecombmtxcontainer.size())
+			m_bonecombmtxcontainer[data.second.idx] = data.second.Matrix;
 
 	BoneUpdate();
+}
 
+bool Model::GetBoneGlobal(const char* boneName, DirectX::XMMATRIX& out) const
+{
+	auto it = m_Bone.find(boneName ? boneName : "");
+	if (it == m_Bone.end()) return false;
+	out = it->second.GlobalMatrix;
+	return true;
+}
+
+bool Model::RotateBoneGlobal(const char* boneName, DirectX::FXMMATRIX rotation, DirectX::FXMVECTOR pivot)
+{
+	auto it = m_Bone.find(boneName ? boneName : "");
+	if (it == m_Bone.end()) return false;
+	BONE& bone = it->second;
+	// 新しい全体の姿勢 G' = G × (pivot を原点へ) × 回転 × (戻す)。行ベクトル(v × M)の並び
+	const XMMATRIX g = XMMATRIX(bone.GlobalMatrix) * XMMatrixTranslationFromVector(XMVectorNegate(pivot)) * rotation * XMMatrixTranslationFromVector(pivot);
+	// 局部 = 全体 × 親の全体の逆(G = L × P なので L = G × P⁻¹)
+	XMMATRIX parent = XMMatrixIdentity();
+	auto p = m_Bone.find(bone.parentName);
+	if (p != m_Bone.end()) parent = p->second.GlobalMatrix;
+	bone.AnimationMatrix = g * XMMatrixInverse(nullptr, parent);
+	bone.GlobalMatrix = g;	// 続けて子の骨を回す時の為に今すぐ反映(子の全体の姿勢は RefreshPose で付いて来る)
+	return true;
+}
+
+bool Model::ScaleBoneLocal(const char* boneName, float scale)
+{
+	auto it = m_Bone.find(boneName ? boneName : "");
+	if (it == m_Bone.end()) return false;
+	// 局部の行列の前に縮小 = 骨の根元(関節)を中心に、その骨と子の骨に付いた頂点が縮む
+	it->second.AnimationMatrix = XMMatrixScaling(scale, scale, scale) * XMMATRIX(it->second.AnimationMatrix);
+	return true;
+}
+
+bool Model::TranslateBoneGlobal(const char* boneName, DirectX::FXMVECTOR offset)
+{
+	auto it = m_Bone.find(boneName ? boneName : "");
+	if (it == m_Bone.end()) return false;
+	BONE& bone = it->second;
+	const XMMATRIX g = XMMATRIX(bone.GlobalMatrix) * XMMatrixTranslationFromVector(offset);	// G' = G × 平行移動
+	XMMATRIX parent = XMMatrixIdentity();
+	auto p = m_Bone.find(bone.parentName);
+	if (p != m_Bone.end()) parent = p->second.GlobalMatrix;
+	bone.AnimationMatrix = g * XMMatrixInverse(nullptr, parent);	// L = G' × P⁻¹
+	bone.GlobalMatrix = g;
+	return true;
+}
+
+bool Model::ResetBoneToBind(const char* boneName)
+{
+	auto it = m_Bone.find(boneName ? boneName : "");
+	if (it == m_Bone.end()) return false;
+	it->second.AnimationMatrix = it->second.BindMatrix;
+	return true;
+}
+
+void Model::BindBones() const
+{
+	GetContext()->VSSetConstantBuffers(5, 1, &m_BoneCombMtxCBuffer);
 }
 
 void Model::UpdateBoneMatrix(const aiNode* node, const Matrix& matrix)
@@ -600,6 +740,7 @@ void Model::UpdateBoneMatrix(const aiNode* node, const Matrix& matrix)
 
 	// 自分の姿勢を表す行列を作成
 	Matrix mybonemtx = bone->AnimationMatrix * matrix;
+	bone->GlobalMatrix = mybonemtx;			// モデル空間の姿勢(GetBoneGlobal: 手に道具を持たせる)
 
 	for (unsigned int n = 0; n < node->mNumChildren; n++)
 	{

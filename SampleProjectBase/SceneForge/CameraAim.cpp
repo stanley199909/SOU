@@ -416,7 +416,7 @@ void SceneForge::UpdateModeTrans(float tick)
 	m_doorRoute = false;
 	m_walkMode  = (m_modeTrans == ModeTrans::Exit);	// 到着: Exit=走動へ / Enter=工位へ
 	m_canStrike = false;							// 工位に入った直後の誤打防止(一度離すまで叩かない)
-	if (m_introPhase == IntroPhase::CameraMove) FinishIntro();	// タイトル→金床の導入もここで終わり(BGM 切替、HUD が出る)
+	if (m_introPhase == IntroPhase::Arrive) FinishIntro();	// タイトル→金床の導入もここで終わり(BGM 切替、HUD が出る)
 	m_modeTrans = ModeTrans::None;
 
 	// 焼き戻しで火钳で構えたまま出た: 火钳を離さない専用の拍子表(E = そのまま持ち上げる。2026-11-27 から E は鉄を持って出る)。
@@ -986,7 +986,6 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "walkfloor %.5f\n", m_walkFloorY);
 	fprintf(fp, "titlecampos %.5f %.5f %.5f\n",  m_titleCamPos[0],  m_titleCamPos[1],  m_titleCamPos[2]);
 	fprintf(fp, "titlecamlook %.5f %.5f %.5f\n", m_titleCamLook[0], m_titleCamLook[1], m_titleCamLook[2]);
-	fprintf(fp, "titleintro %.5f\n", m_titleIntroTime);
 	fprintf(fp, "logofade %.5f\n",   m_logoFadeTime);
 	// -- 鉄の運搬(火钳) --
 	fprintf(fp, "viewgrip %.5f %.5f %.5f\n",  m_gripOff[0], m_gripOff[1], m_gripOff[2]);
@@ -1046,6 +1045,19 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "grindspark %.5f %.5f %.5f\n", m_grindSparkOff.x, m_grindSparkOff.y, m_grindSparkOff.z);
 	fprintf(fp, "cutwound %.5f %.5f %.5f\n", m_cutParams.woundOpen, m_cutStuckSec, m_cutPullSec);	// 傷の開き(rad), 刃が止まる秒, 引き抜く秒
 	fprintf(fp, "cuthitstop %.5f %.5f\n", m_cutHitstopCut, m_cutHitstopStuck);	// ヒットストップ(秒): 斬り抜けた時, 止まった時
+	fprintf(fp, "dwarf %.5f\n", m_dwarfYaw);
+	fprintf(fp, "dwarfPose %.5f %.5f %.5f\n", m_titleTempo, m_titleFitWindow, m_fpArmSize);
+	fprintf(fp, "dwarfTools %.5f %.5f %.5f %.5f %.5f\n", m_dwarfHammerRoll, m_dwarfTongsOff[0], m_dwarfTongsOff[1], m_dwarfTongsOff[2], m_dwarfTitleYaw);	// タイトルの鎚の向き(rad), 火钳の左腿の点(m), 鉄を避けて回る角(rad)
+	for (int i = 0; i < TITLE_SHOTS; ++i)	// タイトルの鏡頭: カメラ始め/終わり, 見る所始め/終わり(右・上・手前 m), 長さ(秒)
+	{
+		const TitleShot& s = m_titleShots[i];
+		fprintf(fp, "titleshot %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", i,
+			s.eye0[0], s.eye0[1], s.eye0[2], s.eye1[0], s.eye1[1], s.eye1[2],
+			s.look0[0], s.look0[1], s.look0[2], s.look1[0], s.look1[1], s.look1[2], s.sec);
+	}
+	fprintf(fp, "titleshotfade %.5f\n", m_titleShotFade);	// 鏡頭の切り替えで黒くなる時間(秒)
+	fprintf(fp, "introfade %.5f\n", m_introFadeSec);	// 開始・終了の過場で黒くなる時間(秒)
+	fprintf(fp, "dwarfresult %.5f %.5f\n", m_dwarfResultScreen[0], m_dwarfResultScreen[1]);	// 結算の矮人: 足元を置く画面の位置(x, y)
 	fprintf(fp, "cutfocus %.5f\n", m_focusTimeScale);	// 試し切りで集中している間の世界の速さ
 	fprintf(fp, "cutsway %.5f %.5f\n", m_cutParams.sway.stiffness, m_cutParams.sway.damping);	// 藁人形の揺れ(ばね k, 減衰 c)
 	fprintf(fp, "swordhold %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", m_holdHand.x, m_holdHand.y, m_holdHand.z,
@@ -1084,7 +1096,7 @@ void SceneForge::TuningRefs(std::vector<float*>& out)
 		&m_camFov, &m_ironSlideRate,
 		// -- Title camera --
 		&m_titleCamPos[0], &m_titleCamPos[1], &m_titleCamPos[2],
-		&m_titleCamLook[0], &m_titleCamLook[1], &m_titleCamLook[2], &m_titleIntroTime, &m_logoFadeTime,
+		&m_titleCamLook[0], &m_titleCamLook[1], &m_titleCamLook[2], &m_logoFadeTime,
 		// -- Carry (tongs) --
 		&m_gripOff[0], &m_gripOff[1], &m_gripOff[2], &m_carryYaw, &m_carryPitch, &m_gripAlong,
 		&m_tongsBase[0], &m_tongsBase[1], &m_tongsBase[2], &m_tongsScale, &m_vmSwayLambda,
@@ -1169,7 +1181,6 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "walkfloor") == 0) sscanf_s(v, "%f", &m_walkFloorY);
 		else if (strcmp(key, "titlecampos")  == 0) sscanf_s(v, "%f %f %f", &m_titleCamPos[0],  &m_titleCamPos[1],  &m_titleCamPos[2]);
 		else if (strcmp(key, "titlecamlook") == 0) sscanf_s(v, "%f %f %f", &m_titleCamLook[0], &m_titleCamLook[1], &m_titleCamLook[2]);
-		else if (strcmp(key, "titleintro")   == 0) sscanf_s(v, "%f", &m_titleIntroTime);
 		else if (strcmp(key, "logofade")     == 0) sscanf_s(v, "%f", &m_logoFadeTime);
 		else if (strcmp(key, "viewgrip")     == 0) sscanf_s(v, "%f %f %f", &m_gripOff[0], &m_gripOff[1], &m_gripOff[2]);
 		else if (strcmp(key, "viewiron")     == 0) sscanf_s(v, "%f %f %f", &m_carryYaw, &m_carryPitch, &m_gripAlong);
@@ -1224,6 +1235,28 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "cutwound")   == 0) sscanf_s(v, "%f %f %f", &m_cutParams.woundOpen, &m_cutStuckSec, &m_cutPullSec);
 		else if (strcmp(key, "cuthitstop") == 0) sscanf_s(v, "%f %f", &m_cutHitstopCut, &m_cutHitstopStuck);
 		else if (strcmp(key, "cutfocus")   == 0) sscanf_s(v, "%f", &m_focusTimeScale);
+		else if (strcmp(key, "dwarf") == 0) sscanf_s(v, "%f", &m_dwarfYaw);
+		else if (strcmp(key, "dwarfresult") == 0) sscanf_s(v, "%f %f", &m_dwarfResultScreen[0], &m_dwarfResultScreen[1]);
+		else if (strcmp(key, "dwarfPose") == 0)
+		{
+			float tempo, window, size;
+			if (sscanf_s(v, "%f %f %f", &tempo, &window, &size) == 3 && tempo > 0 && window > 0 && size > 0)
+			{ m_titleTempo = tempo; m_titleFitWindow = window; m_fpArmSize = size; }
+		}
+		else if (strcmp(key, "dwarfTools") == 0) sscanf_s(v, "%f %f %f %f %f", &m_dwarfHammerRoll, &m_dwarfTongsOff[0], &m_dwarfTongsOff[1], &m_dwarfTongsOff[2], &m_dwarfTitleYaw);
+		else if (strcmp(key, "titleshot") == 0)
+		{
+			int i; float f[13];
+			if (sscanf_s(v, "%d %f %f %f %f %f %f %f %f %f %f %f %f %f", &i, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6],
+			             &f[7], &f[8], &f[9], &f[10], &f[11], &f[12]) == 14 && i >= 0 && i < TITLE_SHOTS)
+			{
+				TitleShot& s = m_titleShots[i];
+				for (int k = 0; k < 3; ++k) { s.eye0[k] = f[k]; s.eye1[k] = f[3 + k]; s.look0[k] = f[6 + k]; s.look1[k] = f[9 + k]; }
+				s.sec = f[12];
+			}
+		}
+		else if (strcmp(key, "titleshotfade") == 0) sscanf_s(v, "%f", &m_titleShotFade);
+		else if (strcmp(key, "introfade") == 0) sscanf_s(v, "%f", &m_introFadeSec);
 		else if (strcmp(key, "cutsway")    == 0) sscanf_s(v, "%f %f", &m_cutParams.sway.stiffness, &m_cutParams.sway.damping);
 		else if (strcmp(key, "swordhold")  == 0) sscanf_s(v, "%f %f %f %f %f %f %f", &m_holdHand.x, &m_holdHand.y, &m_holdHand.z, &m_holdDir.x, &m_holdDir.y, &m_holdDir.z, &m_holdRollDeg);
 		else if (strcmp(key, "swordwind")  == 0) sscanf_s(v, "%f %f %f %f %f", &m_windHand.x, &m_windHand.y, &m_windHand.z, &m_windDeg, &m_hiltSeat);
