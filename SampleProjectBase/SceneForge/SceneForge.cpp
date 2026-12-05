@@ -493,6 +493,7 @@ void SceneForge::ResetRunState()
 	if (m_burnSndOn)  { Audio::Stop(Audio::SE_BURN_LOOP);  m_burnSndOn  = false; }
 	if (m_grindSndOn) { Audio::Stop(Audio::SE_GRIND_LOOP); m_grindSndOn = false; }
 	m_modeTrans = ModeTrans::None;	// 走動⇔工位の移動アニメも解除
+	m_gripHavePrev = false;			// タイトルの矮人の握り: 前のフレームの肘を忘れる(最初のフレームは連続性なしで選ぶ)
 	m_doorRoute = false; m_doorRouteOpened = false;	// 扉を通る道も
 	m_focus = -1; m_promptAlpha = 0.0f;	// 互動の状態も初期化
 	m_grabFocus = -1; m_grabPromptAlpha = 0.0f; m_gripAfterExit = false;
@@ -2605,6 +2606,7 @@ void SceneForge::Draw()
 		if (ReflectionProbe::RoomBox(roomMin, roomMax))	// 空気は部屋の中だけ(反射プローブと同じ箱)
 			VolumetricLight::Render(GetObj<CameraBase>("Camera"), g_pPost ? g_pPost->GetSceneRT() : nullptr, GetObj<DepthStencil>("DSV"), roomMin, roomMax);
 	}
+	if (m_showGripDebug) DrawGripDebug();	// F4「矮人の握り」
 	if (m_showPropBoxes) DrawDebugBoxes();	// F4「道具の箱」: AABB/箱を線で表示
 	if (m_showInteract) DrawInteractBoxes();	// 互動範囲の箱 + 目線(F4「互動の範囲」。F4 を閉じて歩きながらも見られる)
 	if (m_showShadowRange) DrawShadowRange();	// 太陽の影の範囲(F4「影の範囲」。水色の正方形。壁越しに透視)

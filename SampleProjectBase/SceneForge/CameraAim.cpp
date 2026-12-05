@@ -1048,6 +1048,7 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "dwarf %.5f\n", m_dwarfYaw);
 	fprintf(fp, "dwarfPose %.5f %.5f %.5f\n", m_titleTempo, m_titleFitWindow, m_fpArmSize);
 	fprintf(fp, "dwarfTools %.5f %.5f %.5f %.5f %.5f\n", m_dwarfHammerRoll, m_dwarfTongsOff[0], m_dwarfTongsOff[1], m_dwarfTongsOff[2], m_dwarfTitleYaw);	// タイトルの鎚の向き(rad), 火钳の左腿の点(m), 鉄を避けて回る角(rad)
+	fprintf(fp, "dwarfGripIK %.5f %.5f %.5f %.5f\n", m_dwarfGripBlend, m_dwarfGripTwistShare, m_dwarfGripPoleWeight, m_dwarfGripElbowDown);	// タイトルの正しい握り: 寄せる割合, ねじれの前腕の割合, 肘を回す重さ, 肘を下げる強さ(2026-12-05)
 	for (int i = 0; i < TITLE_SHOTS; ++i)	// タイトルの鏡頭: カメラ始め/終わり, 見る所始め/終わり(右・上・手前 m), 長さ(秒)
 	{
 		const TitleShot& s = m_titleShots[i];
@@ -1244,6 +1245,7 @@ void SceneForge::LoadTuning()
 			{ m_titleTempo = tempo; m_titleFitWindow = window; m_fpArmSize = size; }
 		}
 		else if (strcmp(key, "dwarfTools") == 0) sscanf_s(v, "%f %f %f %f %f", &m_dwarfHammerRoll, &m_dwarfTongsOff[0], &m_dwarfTongsOff[1], &m_dwarfTongsOff[2], &m_dwarfTitleYaw);
+		else if (strcmp(key, "dwarfGripIK") == 0) sscanf_s(v, "%f %f %f %f", &m_dwarfGripBlend, &m_dwarfGripTwistShare, &m_dwarfGripPoleWeight, &m_dwarfGripElbowDown);
 		else if (strcmp(key, "titleshot") == 0)
 		{
 			int i; float f[13];

@@ -1460,8 +1460,27 @@ private:
 	float m_dwarfHammerRoll = DirectX::XM_PI;	// タイトルの鎚を柄の軸の周りに回す角(rad)。2026-12-03 F5: 逆さに握っていた = 半回転。F5 / dwarfTools
 	float m_dwarfTongsOff[3] = { 0.20f, 0.05f, 0.0f };	// タイトルの火钳を下げる左腿の点(m): 外へ・上へ・前へ(左股関節の骨から)。F5 / dwarfTools
 	float m_dwarfTitleYaw = -0.6f;	// タイトル: 鎚の当たる点を中心に矮人を回す角(rad)。0 = 鉄の長さの向きに立つ = 鉄が腹を貫く(2026-12-03 F5)。− = 鉄が矮人の左(火钳の側)を通る。F5 / dwarfTools
+	// タイトルの正しい握り(2026-12-05 朝向き IK)。目標の手の向きを鎚から決める: 人差し指の付け根 − 小指の付け根 = 柄の頭の方、
+	//   手首 → 中指の付け根 = 打つ面の向き。肘の向き(ポール)は「手首の曲げ・ねじれが一番小さい所」を探す。F5 / dwarfGripIK
+	float m_dwarfGripBlend = 1.0f;			// 正しい握りへ寄せる割合。0 = 動画のまま(反手), 1 = 正手
+	float m_dwarfGripTwistShare = 0.5f;		// 残ったねじれ(前腕の軸の周り)のうち前腕の骨が受け持つ割合(残りは手首)
+	float m_dwarfGripPoleWeight = 0.3f;		// 肘を動画の位置から回す事の重さ(rad あたり)。大きい = 肘は動画のまま、手首で合わせる
+	DirectX::XMFLOAT4X4 m_titleGripSocket = {};	// 握り直す前の插座(モデル空間)= 動画の鎚の位置と向き。鎚はこれで描く
+	bool  m_titleGripValid = false;			// 今のフレームで m_titleGripSocket を作れたか
+	DirectX::XMFLOAT3 m_hammerFaceLocal = { 0, 0, 0 };	// 鎚の打つ面の向き(鎚のメッシュ空間)。当たる瞬間に下を向く頭の軸の向き
+	bool  m_hammerFaceReady = false;
+	bool  m_showGripDebug = false;			// F4「矮人の握り」: 柄・打つ面・拳の向きの矢印(透視)
+	float m_gripDbgPole = 0.0f, m_gripDbgTwist = 0.0f, m_gripDbgBend = 0.0f;
+	float m_dwarfGripElbowDown = 1.0f;		// 肘を下へ寄せる強さ(肘が一番上と一番下の差 = この 2 倍の rad 分の重さ)。F5 / dwarfGripIK
+	float m_gripDbgReach = 0.0f;			// F4 表示: 肩 → 手首の行き先 ÷ 腕の長さ(1 以上 = 届かない)
+	bool  m_gripHavePrev = false;			// 前のフレームの肘・ねじれを覚えているか(連続性。ResetRunState で消す)
+	float m_gripPrevPole = 0.0f, m_gripPrevTwist = 0.0f, m_gripPrevTime = 0.0f;	// 前のフレームの肘の角・前腕のねじれ(rad)・動画の時間(s)	// F4 表示用(rad): 選んだ肘の角・前腕のねじれ・手首の残り
+	void FindTitleHammerFace();
+	void DrawGripDebug();
 	float DwarfScale() const;
 	void FitTitleHammer();
+	void ReachRightWrist(DirectX::FXMVECTOR target);	// 右の二骨 IK: 手首を target(モデル空間 cm)へ。手の向きは残す
+	void TurnTitleGrip();							// タイトル: 鎚から決めた正しい手の向きへ、肘を選んで腕を解き直す(鎚は動画のまま)
 	float m_fpReach = 0.0f; // Blend camera-relative placement toward the physical contact.
 	float m_fpArmSize = 0.80f; // Viewmodel proportion, independent of target depth.
 	float m_titleTempo = 1.0f; // Playback and contact marker share this rate.

@@ -2654,7 +2654,8 @@ void SceneForge::DrawToolsPanel()
 	ImGui::Checkbox((const char*)u8"影の範囲", &m_showShadowRange);	// 水色の正方形。線の外は影の計算をしない
 	ImGui::SameLine();
 	ImGui::TextDisabled((const char*)u8"（%s %.0fm）", ShadowCameraIndoors() ? (const char*)u8"屋内" : (const char*)u8"屋外", SunStage::Data().width);
-	ImGui::Checkbox((const char*)u8"切り株の断面（試し切り）", &m_showCutDebug);	// 断片が乗っている切り株の断面(橙の円)
+	ImGui::Checkbox((const char*)u8"切り株の断面（試し切り）", &m_showCutDebug);
+	ImGui::Checkbox((const char*)u8"矮人の握り（白=柄 黄=打つ面 赤=小指→人差し指 青=手首→指）", &m_showGripDebug);	// 赤∥白・青∥黄 = 正しい握り	// 断片が乗っている切り株の断面(橙の円)
 	ImGui::Checkbox((const char*)u8"反射の部屋の箱", &ReflectionProbe::ShowRoomBox());	// 橙の箱 = 映り込みを壁へ投影する部屋(壁の内面に合っているか)
 	ImGui::Checkbox((const char*)u8"試遊の計時（右下）", &m_showPlaytestTimer);	// 工程ごとの所要時間。調整値と一緒に保存
 	bool vsync = GetVSyncEnabled();
@@ -2792,6 +2793,11 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"振る速さ", &m_titleTempo, 0.5f, 1.5f, "%.2fx");
 	ImGui::SliderFloat((const char*)u8"当たる前後に腕を合わせる時間", &m_titleFitWindow, 0.08f, 0.5f, "%.2f s");
 	ImGui::SliderAngle((const char*)u8"鎚の向き（柄の軸の周り）", &m_dwarfHammerRoll, -180.0f, 180.0f);
+	ImGui::SliderFloat((const char*)u8"正しい握りへ（0 = 動画の反手）", &m_dwarfGripBlend, 0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat((const char*)u8"肘を動かさない重さ", &m_dwarfGripPoleWeight, 0.0f, 2.0f, "%.2f");	// 大きい = 肘は動画のまま、手首で合わせる
+	ImGui::SliderFloat((const char*)u8"肘を下げる", &m_dwarfGripElbowDown, 0.0f, 3.0f, "%.2f");	// 大きい = 肘が下 = 前腕と手首が下から握る
+	ImGui::Text((const char*)u8"肘 %.0f°  前腕のねじれ %.0f°  手首 %.0f°  届く %.2f", XMConvertToDegrees(m_gripDbgPole), XMConvertToDegrees(m_gripDbgTwist), XMConvertToDegrees(m_gripDbgBend), m_gripDbgReach);
+	ImGui::SliderFloat((const char*)u8"ねじれの前腕の割合", &m_dwarfGripTwistShare, 0.0f, 1.0f, "%.2f");	// 残りは手首
 	ImGui::SliderAngle((const char*)u8"鉄を避けて回る（当たる点が中心）", &m_dwarfTitleYaw, -90.0f, 90.0f);
 	ImGui::SliderFloat3((const char*)u8"火钳: 外・上・前", m_dwarfTongsOff, -0.3f, 0.3f, "%.2f m");	// 左腿に下げる点
 	// --- タイトルの鏡頭(Title.cpp)。値は起点からの 右・上・手前(m)。手前 = 鏡頭1のカメラの側 ---
