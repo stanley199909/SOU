@@ -1,4 +1,4 @@
-FORGE - Credits / クレジット
+﻿FORGE - Credits / クレジット
 ==================================================
 
 ■ 効果音 / Sound Effects (要クレジット / attribution required)
@@ -35,6 +35,15 @@ FORGE - Credits / クレジット
   License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
   使用箇所: 結算の称号が叩き付けられる音 (Assets/Sound/SE/result_slam.wav。暫定 2026-11-09)
   加工: 公開 HQ MP3 プレビューを入手・44.1 kHz モノラル 16-bit WAV 化・音量正規化・末尾フェードアウト
+  使用箇所 (2026-12-08 追加): 面の完成 forge_face_done.wav / 次の工程 ui_next_step.wav / 鍛造完了 forge_success.wav
+  加工: 変調(ピッチ変更)・ローパス/ハイパスフィルタ・減衰の付加・2打の重ね(ui_next_step)・ピーク -3 dBFS へ正規化・末尾フェードアウト
+
+- "Anvil" by MrAuralization
+  https://freesound.org/people/MrAuralization/sounds/274846/
+  License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  使用箇所: 冷えた鉄を叩いた音 (Assets/Sound/SE/forge_cold.wav。2026-12-08)
+  加工: 録音の3打目を1打だけ切り出し・ステレオ → モノラル・24 → 16-bit・発音の頭へ揃える(先頭の無音を除去)・ピーク約 -1 dBFS へ正規化・末尾フェードアウト
+  元の録音: Assets/Sound/SE/_source/274846__mrauralization__anvil.wav (前の冷打音は _source/cold_chatgpt_20261206/)
 
 ■ クレジット不要の素材 / No attribution required (参考)
 
@@ -48,8 +57,8 @@ FORGE - Credits / クレジット
   使用箇所: チュートリアルで操作を覚えた時の確認音 (Assets/Sound/SE/ui_lesson_learned.wav に加工: 先頭/末尾の無音を除去・モノラル化・-2.2dB・WAV化)
 - 試し切り・メニューの効果音 (2026-11-02 暫定。切り出し・音量正規化・フェードを加工。下記すべて CC0。出典の詳細: Assets/Sound/SE/_source/Candidates_20261102/CREDITS_CANDIDATES.csv)
   freesound.org:
-  "Whoosh 03" by velcronator https://freesound.org/people/velcronator/sounds/733890/ (cut_swing.wav)
-  "Cabbage being chopped 2.wav" by MessyAcousticApocalypse666 https://freesound.org/people/MessyAcousticApocalypse666/sounds/594781/ (cut_sever.wav)
+  "Whoosh 03" by velcronator https://freesound.org/people/velcronator/sounds/733890/ (cut_swing.wav / ui_title_fade.wav 2026-12-08: 減速・降調・ローパス・末尾フェード)
+  "Cabbage being chopped 2.wav" by MessyAcousticApocalypse666 https://freesound.org/people/MessyAcousticApocalypse666/sounds/594781/ (旧 cut_sever.wav。2026-12-08 に下の Dragon Studio へ差し替え。元は _source/cut_sever_cabbage_old.wav)
   "Knife Stab.wav" by Mixedupmoviestuff https://freesound.org/people/Mixedupmoviestuff/sounds/179222/ (cut_bite.wav)
   "Drawing sword" by Mediapaja2009 https://freesound.org/people/Mediapaja2009/sounds/162560/ (result_glint.wav)
   freesound.org (2026-11-09, 出典の詳細: Assets/Sound/SE/_source/Candidates_20261109/manifest.json):
@@ -57,7 +66,8 @@ FORGE - Credits / クレジット
   "Choir of Voices - Single Chord" by bone666138 https://freesound.org/people/bone666138/sounds/274121/ (result_legendary.wav, stereo)
   "Quill and Parchment.WAV" by Nickh69 https://freesound.org/people/Nickh69/sounds/507864/ (result_quill.wav)
   "Bag Drop Hard Surface 1" by BenjaminNelan https://freesound.org/people/BenjaminNelan/sounds/584440/ (cut_fall.wav)
-  "Metal Object Tapped.aif" by RutgerMuller https://freesound.org/people/RutgerMuller/sounds/104368/ (cut_focus_glint.wav)
+  "Metal Object Tapped.aif" by RutgerMuller https://freesound.org/people/RutgerMuller/sounds/104368/ (cut_focus_glint.wav / grind_seg_done.wav 2026-12-08: 昇調・1 kHz 以下を除去・速い減衰)
+- 過熱の「ジュー」forge_sizzle.wav (2026-12-08): 外部の録音を使わない合成音(ピンクノイズを帯域フィルタ)。クレジット不要
   "Wooden Hover" / "Wooden Click" by BenjaminNelan https://freesound.org/people/BenjaminNelan/sounds/321082/ , /321083/ (ui_move.wav / ui_confirm.wav)
   "Leather Rubbing Foley Sound" by ALLANZ10D https://freesound.org/people/ALLANZ10D/sounds/269761/ (ui_back.wav / ui_pause.wav)
   "footstep on wood foley.wav" by martian https://freesound.org/people/martian/sounds/19292/ (step_wood_1/2.wav, 2026-11-09)
@@ -68,6 +78,18 @@ FORGE - Credits / クレジット
   "Impatient finger tapping #1" by Joseph Sardin https://bigsoundbank.com/impatient-finger-tapping-1-s1427.html (ui_slider.wav)
 - Poly Haven (CC0): 岩壁テクスチャ
 - Kenney (CC0): 操作キーのアイコン
+- Kenney "Fantasy UI Borders" (CC0, https://kenney.nl / https://kenney-assets.itch.io/fantasy-ui-borders): 字幕の箱の飾り枠 (Assets/UI/Kenney_FantasyUIBorders/。2026-12-08 試用中)
+- Dragon Studio (Pixabay): 試し切りで藁人形を斬り落とす音 (Assets/Sound/SE/cut_sever.wav。2026-12-08)
+  "Sword Slice" (pixabay sound id 393847) / "Sword Slice 2" (393845) / "Violent Sword Slice" (393839)  https://pixabay.com/users/dragon-studio-38165424/
+  License: Pixabay Content License (クレジット任意。感謝を込めて記載)
+  加工: 発音の頭へ揃える(先頭の無音を除去)・ステレオ → モノラル・44.1 kHz 16-bit WAV 化・ピーク -3 dBFS へ正規化・末尾フェードアウト
+  3つとも加工して保存: Assets/Sound/SE/_source/cut_sever_candidates_20261208/ (使っているのは a_slice = 393847)
+- "Low poly armor" by Rafilly (itch.io, https://rafilly.itch.io/low-poly-armor)
+  License: 作者の表記「This file is free to use in any game. Credit is not needed but is gladly appreciated.」(感謝を込めて記載)
+  使用箇所: 試し切りの鎧の藁人形の胸当て (Assets/Model/TestCut/breastplate/。2026-12-08)
+  加工: Blender で藁人形の胴に合わせて着せた(向き・大きさ合わせ・Shrinkwrap で胴の外へ・Solidify で厚み = 閉じた立体)・材質を1枚の BaseColor に焼き込み・OBJ 化
+  手順のスクリプト: Assets/Model/TestCut/breastplate/source/
+  元の .blend に入っていた金属/革の貼图は ambientCG の Metal014 / Metal016 / Metal036 / Leather023 (ファイル名と命名規則から判断。CC0, https://ambientcg.com)
 - SDL3 (zlib License, https://www.libsdl.org/): ゲームパッドの入力 (ThirdParty/SDL3/LICENSE.txt)
 - MM Blacksmith Pack / Fantasy Props MegaKit: 購入素材 (各ライセンスに従う)
 - Poly Haven (CC0): 小屋・屋外のテクスチャ (rock_surface / monastery_stone_floor / roof_slates_03 / wood_planks / brown_mud_02 / grass_path_2)

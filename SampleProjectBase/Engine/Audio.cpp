@@ -157,7 +157,7 @@ namespace
 			const float GAP         = 0.085f;	// 打音の間隔(秒)
 			const float TAIL        = 0.45f;	// 最後の打音の余韻(秒)
 			const float CHIME[HITS] = { 659.25f, 830.61f, 987.77f };	// E5 → G#5 → B5(上がっていく長三和音)
-			const float PARTIAL[3]  = { 1.0f, 2.76f, 5.40f };		// 金属の非整数倍音(SE_HAMMER と同じ鐘の比)
+			const float PARTIAL[3]  = { 1.0f, 2.76f, 5.40f };		// 金属の非整数倍音(鐘の比)
 			const float PART_AMP[3] = { 1.0f, 0.45f, 0.2f };
 			const float CHIME_DECAY = 9.0f;		// 「キン」の減衰(1/秒)
 			const float KICK_START  = 180.0f, KICK_END = 60.0f;	// 「ドン」の音程(Hz)。始めから終わりへ下がる
@@ -184,26 +184,8 @@ namespace
 			}
 			break;
 		}
-		case Audio::SE_HAMMER:
-		{
-			int n = sr * 35 / 100;	// 0.35s
-			w.resize(n);
-			const float f0 = 190.0f;
-			const float part[4] = { 1.0f, 2.76f, 5.40f, 8.90f };
-			const float amp [4] = { 1.0f, 0.6f,  0.4f,  0.25f };
-			const float dec [4] = { 8.0f, 12.0f, 16.0f, 20.0f };
-			for (int i = 0; i < n; ++i)
-			{
-				float t = (float)i / sr;
-				float v = 0.0f;
-				for (int k = 0; k < 4; ++k)
-					v += amp[k] * sinf(6.2832f * f0 * part[k] * t) * expf(-t * dec[k]);
-				v += noise() * 0.6f * expf(-t * 300.0f);	// 立ち上がりの打撃ノイズ
-				w[i] = v * 0.35f;
-			}
-			break;
-		}
 		case Audio::SE_COLD:
+		case Audio::SE_CUT_PIANG:	// 試し切りの「ピャン」も同じ合成音(SE_COLD に録音が入っても、こちらは変わらない)
 		{
 			int n = sr * 14 / 100;	// 0.14s
 			w.resize(n);
@@ -598,7 +580,6 @@ namespace Audio
 			// 名前 = 「類別_内容」(2026-11-10 整理)。forge_ 鍛造 / grind_ 研ぎ / quench_ 焼入れ / cut_ 試し切り /
 			//   result_ 結算 / ui_ 画面 / step_ 足音 / door_ 扉 / bgm_ 音楽。元の録音・入手した MP3 は SE/_source, BGM/_source
 			"Assets/Sound/SE/forge_face_done.wav",	// SE_FACE_DONE(無ければ合成音)
-			"Assets/Sound/SE/forge_hammer.wav",		// SE_HAMMER(無ければ合成音)
 			"Assets/Sound/SE/forge_cold.wav",		// SE_COLD(無ければ合成音)
 			"Assets/Sound/SE/forge_sizzle.wav",		// SE_SIZZLE(無ければ合成音)
 			"Assets/Sound/SE/forge_anvil_1.wav",	// SE_ANVIL1
@@ -622,6 +603,7 @@ namespace Audio
 			"Assets/Sound/SE/cut_pull.wav",		// SE_CUT_PULL
 			"Assets/Sound/SE/cut_fall.wav",		// SE_CUT_FALL
 			"Assets/Sound/SE/cut_slam.wav",		// SE_CUT_SLAM
+			"Assets/Sound/SE/cut_piang.wav",	// SE_CUT_PIANG(無ければ合成音 = 旧 SE_COLD の合成音)
 			"Assets/Sound/SE/ui_move.wav",		// SE_UI_MOVE
 			"Assets/Sound/SE/ui_confirm.wav",	// SE_UI_CONFIRM
 			"Assets/Sound/SE/ui_back.wav",		// SE_UI_BACK

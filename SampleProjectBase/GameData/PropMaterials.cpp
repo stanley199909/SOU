@@ -45,6 +45,8 @@ namespace
 		// 試し切りで刃に付ける仮の柄(2026-10-21)。鍔・柄頭 = 黒ずんだ鉄 / 握り = 木(革巻きの代わり)
 		{ "HiltMetal",    0.45f, 0.3f, false, { 1.00f, 1.00f, 1.00f }, nullptr,  nullptr,  false },	// LongSword の鍔・柄頭(鋼の貼图を UV で)。金属度は低め: 屋外では反射プローブ(小屋の中)が暗い
 		{ "HiltGrip",     0.80f, 0.0f, false, { 1.00f, 1.00f, 1.00f }, nullptr,  nullptr,  false },	// 握り(革の貼图を UV で)
+		// 鎧の藁人形の胸当て(2026-12-08)。焼き込んだ貼图は明るい鋼 → 少し暗くして使い込んだ鋼に。金属度は鍔と同じ理由で低め
+		{ "CutArmor",     0.50f, 0.3f, false, { 0.70f, 0.70f, 0.72f }, nullptr,  nullptr,  false },
 	};
 	#undef PACK
 	#undef ANVIL_N

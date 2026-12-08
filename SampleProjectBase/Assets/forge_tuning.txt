@@ -10,6 +10,7 @@ recoilback 0.60000
 recoiltilt 1.30000
 chargeraise 0.55000
 camshake 0.14900
+coldbuzz 0.05000 43.00000 0.38000 0.80000
 breathamp 0.01800
 breathspd 0.70000
 tremoramp 0.00020

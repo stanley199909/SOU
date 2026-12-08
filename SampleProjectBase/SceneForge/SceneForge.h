@@ -1343,6 +1343,11 @@ private:
 	float HAMMER_RECOIL_BACK  = 0.60f;	// 手前(-Z)へ後退する量(world)
 	float HAMMER_RECOIL_TILT  = 1.30f;	// 錘頭が上へ翻る回転(rad, ~75°)
 	float CAM_SHAKE_AMP       = 0.055f;	// 打撃時のカメラ縦揺れ(反冲がプレイヤーに伝わる)
+	// 冷打の「ジーン」(2026-12-08 ユーザー: 冷打も熱い打撃と同じ大きな縦揺れ = 冷たい鉄に当たった感じがしない)。
+	//   冷えた鉄は硬く鎚を弾き返す = 体は沈まず、手が痺れる → 大きくゆっくりした揺れでなく、小さく速い震えがすぐ止む。F5 / coldbuzz
+	float m_coldBuzzAmp  = 0.012f;	// 震えの振幅(m)。全力の打撃で。熱い打撃の縦揺れ(CAM_SHAKE_AMP)より小さく
+	float m_coldBuzzHz   = 30.0f;	// 震えの速さ(回/秒)。縦揺れより細かい
+	float m_coldBuzzTime = 0.18f;	// 震えが消えるまで(s)。短い = 一瞬の痺れ
 	// 手持ち感(有機な運鏡): 正弦一本=工整に見えるので、無理数比の正弦を重ねた非周期ノイズで
 	// 「呼吸(常駐の微漂移)」と「蓄力の微顫」をカメラに乗せる。振幅は極小=気付かないが手応えが出る。
 	float m_camBreathAmp   = 0.018f;	// 呼吸の振幅(機位のゆっくりした漂移)
@@ -1360,6 +1365,8 @@ private:
 	bool  m_hammerAlt = false;		// 金床打撃音の交互再生(false→SE_ANVIL1, true→SE_ANVIL2)
 	bool  m_heatSndOn = false;		// 加熱(R長押し)の持続音が鳴っているか(ループ開始/停止の管理用)
 	float m_shake     = 0.0f;		// 打撃時の揺れ
+	float m_coldBuzzAt    = -1000.0f;	// 最後に冷打した時刻(m_time)。冷打の震え(ShakeOffsetY)の起点。ResetRunState で戻す
+	float m_coldBuzzPower = 0.0f;		// その冷打の力(0..1)
 
 	//--- 打撃フィードバック(ポップアップ文字)
 	char         m_popupText[96] = "";	// 日本語(UTF-8)の主人公セリフも入るよう余裕を持たせる
@@ -2058,6 +2065,8 @@ private:
 	bool  m_cutModelsLoaded = false;
 	int   m_cutModelFound   = 0;				// モデルから取れた部品の数
 	std::string m_cutModelError, m_hiltModelError;	// 読めなかった理由(assimp のエラー。F1 に表示)
+	MeshSlicer::Mesh m_cutArmorMesh;				// 鎧の藁人形の胸当て(藁人形に合わせて Blender で着せた模型。空 = 箱の代わり)
+	std::string m_cutArmorError;					// 胸当てが読めなかった理由
 	void  LoadCutModels();
 	void  BuildHilt();
 	float TestCutTimeScale() const;			// 試し切りの時間の倍率(スローモーション中 < 1)

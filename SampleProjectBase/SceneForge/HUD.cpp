@@ -269,12 +269,26 @@ static const float SUBTITLE_ROUND_PER_TEXT = 0.3f;	// 角の丸み = 文字の�
 static const int   SUBTITLE_BOX_ALPHA      = 165;		// 箱の濃さ(0..255)。背景が少し透けて、世界を塞がない
 static const float SUBTITLE_OUTLINE_PX     = 1.5f;		// 字の縁取りの太さ(px)
 static const int   SUBTITLE_OUTLINE_ALPHA  = 200;		// 縁取りの濃さ
-//--- 字幕の箱: 中身の矩形(x0,y0)-(x1,y1)の外側に余白を足した、半透明の暗い角丸の箱。余白と丸みは文字の高さから決める
+//--- 箱の縁の飾り枠(2026-12-08 試し: Kenney「Fantasy UI Borders」CC0。線だけの枠 = 中は透明)。
+//    白い線の画像なので tint で色を付ける。番号を変えれば別の枠(Assets/UI/Kenney_FantasyUIBorders/Border/ の 000..031)。
+//    画像が無ければ枠なし(前と同じ角丸の箱)。
+static const char* const SUBTITLE_FRAME_IMAGE   = "Assets/UI/Kenney_FantasyUIBorders/Border/panel-border-009.png";
+static const float SUBTITLE_FRAME_SRC_CORNER    = 16.0f;	// 元画像(48px)で四隅の飾りが収まる大きさ(px)
+static const float SUBTITLE_FRAME_CORNER_PER_TEXT = 0.55f;	// 画面上の隅の大きさ = 文字の高さ × これ
+static const ImU32 SUBTITLE_FRAME_TINT          = IM_COL32(214, 178, 120, 150);	// 枠の色: くすんだ真鍮色、少し透ける(字より目立たせない)
+//--- 字幕の箱: 中身の矩形(x0,y0)-(x1,y1)の外側に余白を足した、半透明の暗い箱 + 飾り枠。余白と丸みは文字の高さから決める
 void DrawSubtitleBox(ImDrawList* dl, float x0, float y0, float x1, float y1, float textPx, float alpha01)
 {
 	const float px = textPx * SUBTITLE_PAD_X_PER_TEXT, py = textPx * SUBTITLE_PAD_Y_PER_TEXT;
-	dl->AddRectFilled(ImVec2(x0 - px, y0 - py), ImVec2(x1 + px, y1 + py),
-	                  IM_COL32(0, 0, 0, (int)(SUBTITLE_BOX_ALPHA * alpha01)), textPx * SUBTITLE_ROUND_PER_TEXT);
+	const ImVec2 a(x0 - px, y0 - py), b(x1 + px, y1 + py);
+	std::shared_ptr<Texture> frame = TextureCache::Get(SUBTITLE_FRAME_IMAGE);
+	const bool framed = frame && frame->GetResource();
+	dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, (int)(SUBTITLE_BOX_ALPHA * alpha01)), framed ? 0.0f : textPx * SUBTITLE_ROUND_PER_TEXT);	// 枠は角ばっている = 箱も角ばらせる
+	if (!framed) return;
+	const ImU32 tint = (SUBTITLE_FRAME_TINT & ~IM_COL32_A_MASK)
+	                 | ((ImU32)(((SUBTITLE_FRAME_TINT >> IM_COL32_A_SHIFT) & 0xFF) * alpha01) << IM_COL32_A_SHIFT);
+	DrawNineSlice(dl, frame.get(), a, b, SUBTITLE_FRAME_SRC_CORNER,
+	              textPx * SUBTITLE_FRAME_CORNER_PER_TEXT / SUBTITLE_FRAME_SRC_CORNER, tint);
 }
 
 //--- 縁取りの字: 同じ字を暗い色で 8 方向に少しずらして下に敷き、その上に本体(シェーダ無しの安価な縁取り)。縁取りの濃さは字の淡出に合わせる
@@ -2753,6 +2767,7 @@ void SceneForge::DrawToolsPanel()
 	if (ImGui::Button((const char*)u8"わら人形を戻す")) ResetTestCut();
 	if (!m_cutModelError.empty())  ImGui::TextWrapped("dummy: %s", m_cutModelError.c_str());	// モデルが読めない時だけ
 	if (!m_hiltModelError.empty()) ImGui::TextWrapped("hilt: %s", m_hiltModelError.c_str());
+	if (!m_cutArmorError.empty())  ImGui::TextWrapped("armor: %s", m_cutArmorError.c_str());
 	// 「この画がいい」と思った所で押す=今のカメラの位置と注視点をタイトルのカメラにする(終了時に保存)
 	if (ImGui::Button((const char*)u8"今の視点をタイトルのカメラにする"))
 		if (CameraBase* cam = GetObj<CameraBase>("Camera"))
@@ -2786,6 +2801,9 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"金床からの距離", &m_anvilViewDist, 0.4f, 2.5f, "%.2f m");	// 近い=真下寄り / 遠い=浅く
 	ImGui::SliderAngle((const char*)u8"画角", &m_camFov, 30.0f, 90.0f);
 	ImGui::SliderFloat((const char*)u8"打つ時の画面の揺れ", &CAM_SHAKE_AMP, 0.0f, 0.2f, "%.3f");
+	ImGui::SliderFloat((const char*)u8"冷打の震え（大きさ）", &m_coldBuzzAmp, 0.0f, 0.05f, "%.3f m");	// 冷打は縦揺れでなく小さく速い震え
+	ImGui::SliderFloat((const char*)u8"冷打の震え（速さ）", &m_coldBuzzHz, 5.0f, 60.0f, "%.0f 回/s");
+	ImGui::SliderFloat((const char*)u8"冷打の震え（長さ）", &m_coldBuzzTime, 0.05f, 0.6f, "%.2f s");
 
 	// --- タイトルの矮人(Dwarf.cpp)。背丈は目の高さから自動 ---
 	ImGui::SeparatorText((const char*)u8"矮人（タイトル）");
@@ -2831,7 +2849,8 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"振り下ろし（溜めの分）",   &m_hammer.swingSpeedGain, 0.0f, 8.0f,  "%.1f m/s");	// 溜め切った時に足される速さ
 	ImGui::SliderFloat((const char*)u8"振り下ろし（加速度）",     &m_hammer.swingAccel,     0.0f, 40.0f, "%.0f m/s2");	// 腕の押し + 重力
 	ImGui::SliderFloat((const char*)u8"反発係数（熱い鉄）",   &m_hammer.restitutionHot,   0.0f, 1.0f, "%.2f");	// 跳ね返る速さ / 当たった速さ
-	ImGui::SliderFloat((const char*)u8"反発係数（冷たい鉄）", &m_hammer.restitutionCold,  0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat((const char*)u8"反発係数（冷たい鉄）", &m_hammer.restitutionCold,  0.0f, 1.0f, "%.2f");	// 緑帯の下端(硬い)
+	ImGui::SliderFloat((const char*)u8"反発係数（冷打）", &m_hammer.restitutionColdHit, 0.0f, 1.0f, "%.2f");	// 緑帯より冷たい = 弾き返される
 	ImGui::SliderFloat((const char*)u8"反発係数（金床）",     &m_hammer.restitutionAnvil, 0.0f, 1.0f, "%.2f");
 
 	// --- 裏返し(F を押し続ける間の拍) ---

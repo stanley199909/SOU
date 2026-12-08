@@ -11,7 +11,6 @@ namespace Audio
 	enum SoundId
 	{
 		SE_FACE_DONE,	// 「完成した」の合図=鍛造/研ぎで面(表/裏)が仕上がった瞬間(2026-10-07: 口笛 → 上がっていく打音。Assets/Sound/SE/forge_face_done.wav があればそれを使う)
-		SE_HAMMER,	// 打撃の「カン」(合成音フォールバック)
 		SE_COLD,	// 冷打の鈍い「ドン」
 		SE_SIZZLE,	// 過熱の「ジュー」
 		SE_ANVIL1,	// 金床打撃1(実音源)。打撃ごとに1→2→1→2で交互再生
@@ -36,6 +35,8 @@ namespace Audio
 		SE_CUT_PULL,	// 刃を引き抜く
 		SE_CUT_FALL,	// 上半分が地面に落ちた(実際に当たった瞬間)
 		SE_CUT_SLAM,	// 「一刀両断」の札が叩き付けられた
+		SE_CUT_PIANG,	// 斬り切った瞬間に重ねる「ピャン」(2026-11-09 ユーザーが選んだ = 旧 SE_COLD の合成音を少し高く)。
+						//   2026-12-08: SE_COLD に冷打の録音が入ったので分けた = 試し切りの音は変わらない。cut_piang.wav があればそれ、無ければ合成音
 		// メニュー(2026-11-02)。素材が無ければ無音
 		SE_UI_MOVE,		// 選ぶ項目が変わった
 		SE_UI_CONFIRM,	// 決定

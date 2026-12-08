@@ -87,6 +87,14 @@ namespace
     const MeshSlicer::CapUv CAP_STRAW = { XMFLOAT2(0.655f, 0.28f), 0.06f };   // the grey hay island (top middle-right), its widest part
     const MeshSlicer::CapUv CAP_WOOD  = { XMFLOAT2(0.18f,  0.28f), 0.06f };   // the wooden plank island (upper left)
 
+    // The armored dummy's breastplate (2026-12-08): "Low poly armor" (Rafilly, itch.io, free for games), fitted onto
+    // the dummy in Blender = the same space as DUMMY_MODEL (Shrinkwrap out of the torso + Solidify = a closed shell),
+    // its materials baked into one base color image. Missing file -> the box stand-in (BreastplateDef).
+    const char* const ARMOR_MODEL = "Assets/Model/TestCut/breastplate/Breastplate";
+    const char* const ARMOR_TEX   = "Assets/Model/TestCut/breastplate/Breastplate_BaseColor.png";
+    const char* const ARMOR_KEY   = "CutArmor";   // PropMaterials
+    const MeshSlicer::CapUv CAP_STEEL = { XMFLOAT2(0.24f, 0.72f), 0.05f };   // a large plain steel island of the baked image (lower left)
+
     const float PLACE_DISTANCE = 1.6f;    // F4 "Place in front of me": metres ahead of the player
 
     // Layout of the box stand-in (and the expected heights of the model): parts STACKED along y,
@@ -389,6 +397,19 @@ const int SceneForge::NUM_CUT_PARTS = _countof(SceneForge::CUT_PARTS);
 //    there is one (else the box stand-in's size).
 CutTarget::PartDef SceneForge::BreastplateDef() const
 {
+    if (!m_cutArmorMesh.Empty())   // the fitted model: its box only matters as the slicer's fallback, so take its bounds
+    {
+        XMFLOAT3 lo(FLT_MAX, FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+        for (const MeshSlicer::Vertex& v : m_cutArmorMesh.verts)
+        {
+            lo = XMFLOAT3(fminf(lo.x, v.pos.x), fminf(lo.y, v.pos.y), fminf(lo.z, v.pos.z));
+            hi = XMFLOAT3(fmaxf(hi.x, v.pos.x), fmaxf(hi.y, v.pos.y), fmaxf(hi.z, v.pos.z));
+        }
+        return { "Breastplate", ARMOR_KEY, ARMOR_TEX,
+                 XMFLOAT3(0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)),
+                 XMFLOAT3(0.5f * (hi.x - lo.x), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z)),
+                 Kind::Steel, false, CAP_STEEL };
+    }
     const float PLATE_THICK  = 0.012f;   // m: plate steel
     const float PLATE_GAP    = 0.004f;   // m: off the straw (no touching faces)
     const float PLATE_W_FRAC = 0.95f;    // share of the torso's width it covers
@@ -425,6 +446,10 @@ void SceneForge::LoadCutModels()
                 m_cutModelParts[i] = std::move(nm.mesh);
     m_cutModelFound = 0;
     for (const MeshSlicer::Mesh& m : m_cutModelParts) if (!m.Empty()) ++m_cutModelFound;
+
+    m_cutArmorMesh = MeshSlicer::Mesh();
+    for (NamedMesh& nm : LoadMeshes(ARMOR_MODEL, 0.0f, m_cutArmorError))
+        if (ContainsNoCase(nm.name.c_str(), "Breastplate")) Append(m_cutArmorMesh, nm.mesh);
 }
 
 //--- The hilt: guard + pommel (metal) and grip, from the model or boxes.
@@ -457,6 +482,7 @@ void SceneForge::ResetTestCut()
     // shutdown, where creating GPU buffers would be wasted (or unsafe).
     m_cutNeedsBuild  = true;
     m_resultPending  = false;
+    m_cutLookYaw = m_cutLookPitch = 0.0f;   // 新しい一回の始まり: 藁人形の正面から
     ResetCutSwing();
 }
 
@@ -468,7 +494,8 @@ void SceneForge::ResetCutSwing()
     m_cutStrawAcc    = 0.0f;
     m_cutStrikes     = 0;
     m_cutSevered     = false;
-    m_cutLookYaw = m_cutLookPitch = 0.0f;
+    // 視線(m_cutLookYaw/Pitch)はここで戻さない: 自由な試し切りで藁人形が生え戻るたびに準心が藁人形の正面へ
+    //   引き戻されて不快だった(2026-12-08 ユーザー)。正面へ戻すのは工位に入った時(CameraAim.cpp)と ResetTestCut だけ
     m_slashPhase   = SlashPhase::Idle;
     m_plan         = StrikePlan{};
     m_stuckTime    = 0.0f;
@@ -692,11 +719,11 @@ void SceneForge::UpdateTestCut(float tick)
         {
             if (i != CUT_ARMORED_DUMMY) { m_cutTargets[i].Build(CUT_PARTS, NUM_CUT_PARTS, &m_cutModelParts); continue; }
             // The last dummy wears steel (2026-11 review: a stronger target for the sense of achievement; only a
-            // good sword gets through). Until the armor model arrives: a breastplate box on the torso's front.
+            // good sword gets through). The fitted breastplate model, its own part over the torso (worn, not merged).
             std::vector<CutTarget::PartDef> defs(CUT_PARTS, CUT_PARTS + NUM_CUT_PARTS);
             std::vector<MeshSlicer::Mesh>   meshes = m_cutModelParts;
             defs.push_back(BreastplateDef());
-            meshes.push_back(MeshSlicer::Mesh());   // no model yet: the box stand-in
+            meshes.push_back(m_cutArmorMesh);   // empty (no file) = the box stand-in
             m_cutTargets[i].Build(defs.data(), (int)defs.size(), &meshes);
         }
         m_cutNeedsBuild = false;
@@ -1330,7 +1357,7 @@ void SceneForge::ApplyStrike()
         m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_SEVER);
         Haptics::Pulse(RUMBLE_SEVER, RUMBLE_SEVER_SEC);
         Audio::PlayAt(Audio::SE_CUT_SEVER, m_plan.aim.point, SEVER_VOLUME);
-        Audio::PlayAt(Audio::SE_COLD, m_plan.aim.point, SEVER_PIANG_VOLUME, SEVER_PIANG_PITCH);
+        Audio::PlayAt(Audio::SE_CUT_PIANG, m_plan.aim.point, SEVER_PIANG_VOLUME, SEVER_PIANG_PITCH);
     }
 
     if (m_plan.stuck < 0)

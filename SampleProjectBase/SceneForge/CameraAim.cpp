@@ -737,7 +737,16 @@ void SceneForge::StationView(Station s, XMFLOAT3& eye, XMFLOAT3& target)
 float SceneForge::ShakeOffsetY() const
 {
 	constexpr float SHAKE_OSC_FREQ = 42.0f;
-	return (m_shake > 0.0f) ? (CAM_SHAKE_AMP * m_shake * sinf(m_shake * SHAKE_OSC_FREQ)) : 0.0f;
+	float y = (m_shake > 0.0f) ? (CAM_SHAKE_AMP * m_shake * sinf(m_shake * SHAKE_OSC_FREQ)) : 0.0f;
+	// 冷打の震え: 小さく速い振動が m_coldBuzzTime で消える(残りの割合の2乗 = 最初だけ強く、すっと止む)。力の半分は必ず出す
+	const float since = m_time - m_coldBuzzAt;
+	if (since >= 0.0f && since < m_coldBuzzTime)
+	{
+		const float left = 1.0f - since / m_coldBuzzTime;
+		const float POWER_FLOOR = 0.5f;	// 軽い冷打でも、この割合は震える(弱すぎて気付かない事が無い様に)
+		y += m_coldBuzzAmp * (POWER_FLOOR + (1.0f - POWER_FLOOR) * m_coldBuzzPower) * left * left * sinf(XM_2PI * m_coldBuzzHz * since);
+	}
+	return y;
 }
 
 //--- 金床以外の工位の固定カメラ。手持ち感の「呼吸」と、衝撃の縦揺れ(淬火の入水)を乗せる(金床カメラと同じ)。
@@ -974,6 +983,7 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "recoiltilt %.5f\n", HAMMER_RECOIL_TILT);
 	fprintf(fp, "chargeraise %.5f\n",m_hammer.chargeRaise);
 	fprintf(fp, "camshake %.5f\n",   CAM_SHAKE_AMP);
+	fprintf(fp, "coldbuzz %.5f %.5f %.5f %.5f\n", m_coldBuzzAmp, m_coldBuzzHz, m_coldBuzzTime, m_hammer.restitutionColdHit);	// 冷打: 震えの大きさ(m)・速さ(回/s)・長さ(s)・反発係数(2026-12-08)
 	fprintf(fp, "breathamp %.5f\n",   m_camBreathAmp);
 	fprintf(fp, "breathspd %.5f\n",   m_camBreathSpeed);
 	fprintf(fp, "tremoramp %.5f\n",   m_camTremorAmp);
@@ -1085,10 +1095,10 @@ void SceneForge::TuningRefs(std::vector<float*>& out)
 		&m_hammerRot[0], &m_hammerRot[1], &m_hammerRot[2],
 		&m_hammer.stiffness, &m_hammer.damping, &m_hammer.mass,
 		&m_hammer.swingSpeedMin, &m_hammer.swingSpeedGain, &m_hammer.swingAccel,
-		&m_hammer.restitutionHot, &m_hammer.restitutionCold, &m_hammer.restitutionAnvil,
+		&m_hammer.restitutionHot, &m_hammer.restitutionCold, &m_hammer.restitutionAnvil, &m_hammer.restitutionColdHit,
 		&HAMMER_RECOIL_BACK, &HAMMER_RECOIL_TILT, &m_hammer.chargeRaise,
 		// -- Camera (organic feel) --
-		&CAM_SHAKE_AMP, &m_camBreathAmp, &m_camBreathSpeed,
+		&CAM_SHAKE_AMP, &m_coldBuzzAmp, &m_coldBuzzHz, &m_coldBuzzTime, &m_camBreathAmp, &m_camBreathSpeed,
 		&m_camTremorAmp, &m_camTremorSpeed, &m_camTremorRamp, &m_camLookNoise,
 		// -- Aim & follow --
 		&m_aimSens, &m_hammerFollow,
@@ -1171,6 +1181,7 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "recoiltilt") == 0) sscanf_s(v, "%f", &HAMMER_RECOIL_TILT);
 		else if (strcmp(key, "chargeraise")== 0) sscanf_s(v, "%f", &m_hammer.chargeRaise);
 		else if (strcmp(key, "camshake")   == 0) sscanf_s(v, "%f", &CAM_SHAKE_AMP);
+		else if (strcmp(key, "coldbuzz")   == 0) sscanf_s(v, "%f %f %f %f", &m_coldBuzzAmp, &m_coldBuzzHz, &m_coldBuzzTime, &m_hammer.restitutionColdHit);
 		else if (strcmp(key, "breathamp")  == 0) sscanf_s(v, "%f", &m_camBreathAmp);
 		else if (strcmp(key, "breathspd")  == 0) sscanf_s(v, "%f", &m_camBreathSpeed);
 		else if (strcmp(key, "tremoramp")  == 0) sscanf_s(v, "%f", &m_camTremorAmp);

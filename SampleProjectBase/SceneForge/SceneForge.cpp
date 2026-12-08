@@ -538,6 +538,7 @@ void SceneForge::ResetRunState()
 	m_aimRail = m_aimRailSmooth = 0.5f;	// 鉄は金床の中央に(滑らせたずれを持ち越さない)
 	m_canStrike   = false;		// SPACEを一度離すまで蓄力しない
 	m_shake        = 0.0f;
+	m_coldBuzzAt   = -1000.0f;	// 冷打の震えも止める
 	m_popupLife    = 0.0f;
 	m_sinceStrike  = 999.0f;	// 最初の一打はリズム対象外
 	m_rhythmStreak = 0;
@@ -1429,7 +1430,8 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 	const bool faceWasDone = m_forging.SideDone(side);
 	ForgingSim::StrikeOutcome outcome =
 		m_forging.ApplyStrike(ci, cj, lenCoord, power, heatFactor, grooveMult, cold, over);
-	m_impactCoord = lenCoord; m_impactTime = m_time;	// 打った所を一瞬光らせる(BuildWeaponMorph)
+	// 打った所を一瞬光らせる(BuildWeaponMorph)。冷打は光らせない = 鉄は反応しなかった(光は「効いた」の印。2026-12-08)
+	if (!cold) { m_impactCoord = lenCoord; m_impactTime = m_time; }
 	// この一打で「上を向いている面」全体が仕上がった瞬間(未完成→完成のエッジ検出)=口笛で「この面は終わり、裏返せ」。
 	//   区域ごとの完成は音を鳴らさず、最後の黒皮が落ちる見た目だけで伝える(ユーザー決定 2026-10-04: 視覚=どこ / 音=面の完成)。
 	const bool faceJustDone = !faceWasDone && m_forging.SideDone(side);
@@ -1455,11 +1457,13 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 	m_reboundHardness = cold ? REBOUND_HARDNESS_HARD
 	                         : Lerp::Linear(REBOUND_HARDNESS_HARD, REBOUND_HARDNESS_SOFT, IronSoftness(heat));
 
-	// 冷打は「ガツン」と大きく揺れる(手応えが悪い=衝撃だけ大きい)
-	m_shake = cold ? (0.6f + power * 0.6f) : (0.3f + power * 0.7f);
+	// 画面: 熱い打撃 = 鎚が鉄に沈む重い縦揺れ / 冷打 = 縦揺れなし、手が痺れる小さく速い震え(ShakeOffsetY)。
+	//   旧: 冷打の方が大きく縦に揺れた = 重く打ち込んだ様に見え、冷えた鉄に弾かれた感じがしなかった(2026-12-08 ユーザー)
+	if (cold) { m_coldBuzzAt = m_time; m_coldBuzzPower = power; }
+	else      m_shake = 0.3f + power * 0.7f;
 	// 跳ね返り = 当たった速さ × 反発係数。熱い(柔らかい)鉄は受け止めて跳ねにくく、冷たい(硬い)鉄は弾き返す
-	//   (上の震動の m_reboundHardness と同じ考え。ここでは錘の動きそのものが変わる)
-	m_hammer.Rebound(cold ? m_hammer.restitutionCold
+	//   (上の震動の m_reboundHardness と同じ考え。ここでは錘の動きそのものが変わる)。冷打は大きく弾かれる = 見て分かる
+	m_hammer.Rebound(cold ? m_hammer.restitutionColdHit
 	                      : Lerp::Linear(m_hammer.restitutionCold, m_hammer.restitutionHot, IronSoftness(heat)));
 	StartReboundHaptics(cold ? RUMBLE_COLD_HIT_SEC : RUMBLE_STRIKE_SEC);	// 跳ね返りは「当たる」の震動が終わってから(重ねると打撃の芯がぼける。2026-11 審査会)
 

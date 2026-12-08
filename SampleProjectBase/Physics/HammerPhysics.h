@@ -35,6 +35,7 @@ public:
     // rebound (phase 3): e = rebound speed / impact speed, per what the head hit
     float restitutionHot   = 0.35f; // hot (soft) steel absorbs the blow ("dead" hit)
     float restitutionCold  = 0.55f; // cold (hard) steel throws the head back
+    float restitutionColdHit = 0.80f; // below the working heat (a cold hit): thrown back hard = the iron refuses the blow
     float restitutionAnvil = 0.60f; // missed the steel: the bare anvil face
 
     void  Reset();                  // sit at rest, zero velocity, no swing
