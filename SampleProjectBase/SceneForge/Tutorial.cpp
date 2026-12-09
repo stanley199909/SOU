@@ -307,7 +307,8 @@ void SceneForge::UpdateLessons(float dt)
 //  動く絵は m_lessonClock(設定の「教学アニメの速さ」を掛けた時計)で動かす。押した長さの輪など「実際の進み」は速さに関係しない
 //====================================================================
 static const float LESSON_CENTER_X  = 0.50f;	// 画面の横位置(画面幅比)= 中央。2026-11 審査会: UI を下の中央の1列へ集める(課はその列の上)。旧 0.70(右)
-static const float LESSON_CENTER_Y  = 0.62f;	// 画面の縦位置(画面高さ比)= 下の列(独白の欄 HUD_MONOLOGUE_Y_RATIO)のすぐ上
+static const float LESSON_CENTER_Y  = 0.58f;	// 画面の縦位置(画面高さ比)= 下の列(独白の欄 HUD_MONOLOGUE_Y_RATIO)のすぐ上。
+												//   一言はアイコンの下に付くので、一言の下端が独白の欄に掛からない高さ(2026-12-09: 0.62 では重なっていた)
 static const float LESSON_ICON_RATIO = 0.085f;	// アイコンの大きさ(画面高さ比)=同上
 static const float LESSON_SHADOW_PX  = 2.0f;
 static const float LESSON_RING_GAP   = 0.72f;	// 溜まる輪の半径(アイコンの大きさに対する比)

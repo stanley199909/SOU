@@ -540,6 +540,9 @@ void SceneForge::ResetRunState()
 	m_shake        = 0.0f;
 	m_coldBuzzAt   = -1000.0f;	// 冷打の震えも止める
 	m_popupLife    = 0.0f;
+	m_popupIsJudge = false;
+	m_popupSince   = 0.0f;
+	m_goalTypeShown = m_goalTypeVoiced = m_monoTypeShown = m_monoTypeVoiced = 0;
 	m_sinceStrike  = 999.0f;	// 最初の一打はリズム対象外
 	m_rhythmStreak = 0;
 	m_sizzleTimer  = 0.0f;
@@ -1507,6 +1510,9 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 	else                            strcpy_s(m_popupText, sizeof(m_popupText), label);
 	m_popupLife = POPUP_LIFE;
 	m_popupCol  = col;
+	// PERFECT / GOOD / WEAK = 打撃の判定 → 鎚の所に浮かぶ(HUD)。誤打は主人公の独白 → 下の列(2026-12-09: 案内の一言と重なっていた)
+	m_popupIsJudge = (outcome == ForgingSim::StrikeOutcome::Shaped);
+	if (!m_popupIsJudge) BeginMonologue();
 }
 
 //====================================================================
@@ -1519,6 +1525,32 @@ void SceneForge::Say(const char* text, unsigned int col)
 	strcpy_s(m_popupText, sizeof(m_popupText), text);
 	m_popupLife = POPUP_LIFE;
 	m_popupCol  = col;
+	m_popupIsJudge = false;
+	BeginMonologue();
+}
+
+//--- 独白を文字送りで出し始める: 全部出る時間 + 読む時間の後に淡出(POPUP_LIFE)が始まる様に寿命を延ばす
+void SceneForge::BeginMonologue()
+{
+	m_popupSince = m_time;
+	m_monoTypeShown = m_monoTypeVoiced = 0;
+	m_popupLife = POPUP_LIFE + MONO_READ_HOLD + PromptLineChars(m_popupText) / TYPE_CHARS_PER_SEC;
+}
+
+//--- 文字送りの話し音: Draw が書いた「出ている文字数」が TYPE_VOICE_EVERY 文字進む度に1回(Update から)
+void SceneForge::UpdateTypewriterVoice()
+{
+	auto voice = [](int shown, int& voiced)
+	{
+		if (shown < voiced) voiced = shown;	// 文が変わって数え直し
+		if (shown - voiced >= TYPE_VOICE_EVERY || (shown > voiced && voiced == 0))
+		{
+			Audio::Play(Audio::SE_TEXT_BLIP, TYPE_VOICE_VOLUME);
+			voiced = shown;
+		}
+	};
+	voice(m_goalTypeShown, m_goalTypeVoiced);
+	voice(m_monoTypeShown, m_monoTypeVoiced);
 }
 
 //--- 刃の上のランダムな点(ワールド)。前フレームで作った変形後の頂点から1つ選ぶ=形が変わっても表面から出る。
@@ -2466,6 +2498,7 @@ void SceneForge::Update(float tick)
 		// 互動の注視判定(①範囲 ②視線)。走動中以外(工位/移動アニメ中)は対象なし=提示がフェードアウト。
 		UpdateInteract(tick);
 		UpdateGuide();		// 指引 UI: 今の状況から案内文と行き先を決める(HUD.cpp)
+		UpdateTypewriterVoice();	// 文字送りの話し音(独白・一言の目標)
 		UpdateStationHighlight(tick);	// 次に向かう工位を光らせる濃さ(行き先は UpdateGuide が決めた物)
 		UpdateLessons(tick);	// 操作の案内(チュートリアル / 救急)を進める(Tutorial.cpp)
 		UpdateSeqBreath(tick);	// 拍子表の再生中だけカメラに呼吸を乗せる重み(Sequence.cpp)

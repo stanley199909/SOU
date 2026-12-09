@@ -15,6 +15,8 @@
 #include "Lerp.h"
 #include "imgui.h"
 #include "Audio.h"		// 扉の音
+#include "Texture.h"
+#include "TextureCache.h"	// キーの絵
 #include <cfloat>
 #include <cmath>
 
@@ -315,17 +317,33 @@ namespace
 	void DrawKeyPrompt(ImDrawList* dl, ImVec2 c, float alpha, Action action, const char* label)
 	{
 		const ImVec2 disp = ImGui::GetIO().DisplaySize;
-		const float RING_RATIO = 0.004f, TEXT_RATIO = 0.034f;	// 外枠の太さ / キーの文字の高さ
 		const float LABEL_RATIO = 0.026f, LABEL_GAP = 0.010f;	// 一言の文字の高さ / 丸との間
-		const float r = disp.y * PROMPT_R_RATIO, ring = disp.y * RING_RATIO;
+		const float SHADOW_PX = 2.0f;							// キーの絵の影のずれ
+		const float r = disp.y * PROMPT_R_RATIO;
 		const int   a = (int)(255 * alpha);
-		dl->AddCircleFilled(c, r, IM_COL32(15, 12, 10, (int)(a * 0.85f)));	// 暗い円盤
-		dl->AddCircle(c, r, IM_COL32(240, 225, 200, a), 0, ring);			// 明るい外枠
-		ImFont* f = DebugUI::FontBody() ? DebugUI::FontBody() : ImGui::GetFont();
-		const float px = disp.y * TEXT_RATIO;
-		const char* key = InputPrompts::ShortName(action);	// その動作に割り当てたキー/ボタンの1文字(今の機器)
-		const ImVec2 ts = f->CalcTextSizeA(px, FLT_MAX, 0.0f, key);
-		dl->AddText(f, px, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32(255, 200, 120, a), key);	// 暖色=鍛冶の火
+		// キーの絵 = 他の案内と同じ Kenney Input Prompts の絵(2026-12-10。旧: 自前の暗い円 + キーの文字)。
+		//   今の機器の絵になる(キーボード = E / パッド = A)。絵が無ければ前と同じ円 + 文字。
+		const char* icon = InputPrompts::Icon(action);
+		std::shared_ptr<Texture> tex = icon ? TextureCache::Get((std::string(icon) + ".png").c_str()) : nullptr;
+		if (tex && tex->GetResource())
+		{
+			ImTextureID id = (ImTextureID)tex->GetResource();
+			const ImVec2 p0(c.x - r, c.y - r), p1(c.x + r, c.y + r);
+			dl->AddImage(id, ImVec2(p0.x + SHADOW_PX, p0.y + SHADOW_PX), ImVec2(p1.x + SHADOW_PX, p1.y + SHADOW_PX),
+			             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(0, 0, 0, (int)(a * 0.7f)));
+			dl->AddImage(id, p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, a));
+		}
+		else
+		{
+			const float RING_RATIO = 0.004f, TEXT_RATIO = 0.034f;	// 外枠の太さ / キーの文字の高さ
+			dl->AddCircleFilled(c, r, IM_COL32(15, 12, 10, (int)(a * 0.85f)));	// 暗い円盤
+			dl->AddCircle(c, r, IM_COL32(240, 225, 200, a), 0, disp.y * RING_RATIO);	// 明るい外枠
+			ImFont* f = DebugUI::FontBody() ? DebugUI::FontBody() : ImGui::GetFont();
+			const float px = disp.y * TEXT_RATIO;
+			const char* key = InputPrompts::ShortName(action);	// その動作に割り当てたキー/ボタンの1文字(今の機器)
+			const ImVec2 ts = f->CalcTextSizeA(px, FLT_MAX, 0.0f, key);
+			dl->AddText(f, px, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32(255, 200, 120, a), key);
+		}
 		if (!label || !label[0]) return;
 		const float lpx = disp.y * LABEL_RATIO;
 		ImFont* jp = DebugUI::FontJPFor(lpx);	// 文言は日本語(游明朝)。キーの文字だけ英字フォント

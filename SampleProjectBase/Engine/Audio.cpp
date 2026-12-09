@@ -620,6 +620,7 @@ namespace Audio
 			"Assets/Sound/SE/door_open.wav",	// SE_DOOR_OPEN
 			"Assets/Sound/SE/door_close.wav",	// SE_DOOR_CLOSE
 			"Assets/Sound/SE/door_thud.wav",	// SE_DOOR_THUD
+			"Assets/Sound/SE/ui_text_blip.wav",	// SE_TEXT_BLIP(文字送りの話し音。無ければ無音)
 			"Assets/Sound/BGM/bgm_title.wav",	// BGM_TITLE(工場環境音。無ければ無音)
 			"Assets/Sound/BGM/bgm_play_crusade.wav",		// BGM_PLAY(Kevin MacLeod "Crusade", CC BY 4.0。無ければ無音)
 			"Assets/Sound/BGM/bgm_play_five_armies.wav",	// BGM_PLAY_2(Kevin MacLeod "Five Armies", CC BY 4.0。無ければ無音)

@@ -54,6 +54,7 @@ namespace Audio
 		SE_DOOR_OPEN,	// 扉: 開け始めた
 		SE_DOOR_CLOSE,	// 扉: 閉め始めた(軋み)
 		SE_DOOR_THUD,	// 扉: 閉まり切った時の「ドン」
+		SE_TEXT_BLIP,	// 文字送りの話し音(独白・案内の字が出る度の短い「ポッ」。2026-12-10)。素材が無ければ無音
 		// ※BGM_* は必ず最後にまとめる(IsBgm が BGM_TITLE..BGM_RESULT の範囲で判定する)
 		BGM_TITLE,	// タイトル画面BGM(TITLE状態でループ)
 		BGM_PLAY,	// ゲーム中BGM その1(PLAY状態でループ)。2026-10-29: Kevin MacLeod "Crusade"

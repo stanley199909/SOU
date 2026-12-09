@@ -1372,6 +1372,18 @@ private:
 	char         m_popupText[96] = "";	// 日本語(UTF-8)の主人公セリフも入るよう余裕を持たせる
 	float        m_popupLife = 0.0f;
 	unsigned int m_popupCol  = 0;
+	bool         m_popupIsJudge = false;	// true = 打撃の判定(PERFECT 等)= 鎚の所に浮かぶ / false = 独白 = 下の列
+	float        m_popupSince = 0.0f;		// 独白が出た時刻(文字送りの起点)
+	//--- 文字送り(タイプライター演出, 2026-12-10): 独白と一言の目標を1文字ずつ出し、出る度に「ポッ」(話し音)。
+	//    Draw が今出ている文字数を書き、Update がそれが増えた時に音を鳴らす(音は Update で鳴らす決まり)
+	int          m_goalTypeShown = 0, m_goalTypeVoiced = 0;	// 一言の目標: 出ている文字数 / 音を鳴らし終えた文字数
+	int          m_monoTypeShown = 0, m_monoTypeVoiced = 0;	// 独白: 同上
+	void         UpdateTypewriterVoice();
+	void         BeginMonologue();
+	static constexpr float TYPE_CHARS_PER_SEC = 30.0f;	// 文字送りの速さ(文字/秒)
+	static constexpr int   TYPE_VOICE_EVERY   = 2;		// 何文字ごとに話し音を鳴らすか(毎文字だと速すぎてうるさい)
+	static constexpr float TYPE_VOICE_VOLUME  = 1.0f;	// 話し音の音量(2026-12-10 ユーザー: 0.35 では聞こえなかった)
+	static constexpr float MONO_READ_HOLD     = 0.8f;	// 独白: 全部出てから淡出が始まるまでの読む時間(秒)
 
 	//--- リズム(自分の打撃テンポ。速すぎ遅すぎない一定リズムで効率アップ)
 	float m_sinceStrike  = 0.0f;	// 前回打撃からの経過時間

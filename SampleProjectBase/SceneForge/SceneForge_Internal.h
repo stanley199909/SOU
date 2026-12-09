@@ -24,7 +24,8 @@ void DrawOutlinedText(ImDrawList* dl, ImFont* font, float px, float x, float y, 
 // One line where {Use}/{Interact}/... tokens become the current device's button icons (inline button prompts).
 // Text without tokens draws exactly like DrawOutlinedText. y = top of the line. Defined in HUD.cpp.
 ImVec2 MeasurePromptLine(ImFont* font, float px, const char* text);
-void   DrawPromptLine(ImDrawList* dl, ImFont* font, float px, float x, float y, unsigned int col, const char* text);
+void   DrawPromptLine(ImDrawList* dl, ImFont* font, float px, float x, float y, unsigned int col, const char* text, int maxChars = -1);	// maxChars: draw only the first N characters (typewriter); -1 = all
+int    PromptLineChars(const char* text);	// characters in the line for the typewriter: 1 per UTF-8 code point, 1 per button icon group
 
 // The draw list for the game HUD (prompts, tracker, gauge, menus, fade). It is ImGui's BACKGROUND list:
 // still drawn over the 3D picture, but under every ImGui window and the foreground list, so the debug

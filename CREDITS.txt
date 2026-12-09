@@ -78,7 +78,7 @@
   "Impatient finger tapping #1" by Joseph Sardin https://bigsoundbank.com/impatient-finger-tapping-1-s1427.html (ui_slider.wav)
 - Poly Haven (CC0): 岩壁テクスチャ
 - Kenney (CC0): 操作キーのアイコン
-- Kenney "Fantasy UI Borders" (CC0, https://kenney.nl / https://kenney-assets.itch.io/fantasy-ui-borders): 字幕の箱の飾り枠 (Assets/UI/Kenney_FantasyUIBorders/。2026-12-08 試用中)
+- Kenney "UI Pack" (CC0, www.kenney.nl): メニューの矢印(arrow_decorative。選んでいる項目の印 / 左右の切り替え / 行き先の目印)、白い対話框(input_square。主人公の独白)。色はゲーム内で付ける(2026-12-10)
 - Dragon Studio (Pixabay): 試し切りで藁人形を斬り落とす音 (Assets/Sound/SE/cut_sever.wav。2026-12-08)
   "Sword Slice" (pixabay sound id 393847) / "Sword Slice 2" (393845) / "Violent Sword Slice" (393839)  https://pixabay.com/users/dragon-studio-38165424/
   License: Pixabay Content License (クレジット任意。感謝を込めて記載)

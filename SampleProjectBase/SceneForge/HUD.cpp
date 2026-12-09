@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <climits>	// INT_MAX (文字送りの「全部」)
 #include "assimp/Importer.hpp"
 #include "assimp/scene.h"
 #include "assimp/postprocess.h"
@@ -260,35 +261,74 @@ static float TitlePanelCenterY(int n, float preferredCenterY)
 	return fminf(preferredCenterY, fitCenter);	// 元の位置で収まるなら動かさない
 }
 
-//--- 主人公の独白 = 字幕(サブタイトル)の見た目: 半透明の暗い角丸の箱 + 細い縁取り(アウトライン)の字。
+//--- 主人公の独白 = 字幕(サブタイトル)の見た目: 箱は描かず、文字の後ろに「縁の無い柔らかい暗がり」を敷く + 細い縁取り(アウトライン)の字。
 //    紙片(DrawTextOnStrip)=「ゲームが今やる事を教える」/ 字幕 =「主人公が喋っている」。見た目を分けて、誰の言葉かを一目で分からせる。
-//    暗い箱の上なので、色分け(冷たい=青 / 熱すぎ=赤 / 済んだ所=黄)が炉や石壁の前でも沈まない(2026-10-14 試遊: 青い字が読めなかった)。
-static const float SUBTITLE_PAD_X_PER_TEXT = 0.9f;	// 箱の左右の余白 = 文字の高さ × これ
-static const float SUBTITLE_PAD_Y_PER_TEXT = 0.35f;	// 箱の上下の余白 = 文字の高さ × これ
-static const float SUBTITLE_ROUND_PER_TEXT = 0.3f;	// 角の丸み = 文字の高さ × これ
-static const int   SUBTITLE_BOX_ALPHA      = 165;		// 箱の濃さ(0..255)。背景が少し透けて、世界を塞がない
+//    暗がりの上なので、色分け(冷たい=青 / 熱すぎ=赤 / 済んだ所=黄)が炉や石壁の前でも沈まない(2026-10-14 試遊: 青い字が読めなかった)。
+//    2026-12-09: 角丸の箱 → スクリム(scrim: 文字の読みやすさのために敷く、縁がぼけた暗い層。映画の字幕・RDR2 等と同じ考え)。
+//      箱は縁があるので、2つ近づくと「箱が重なって」汚く見えた。縁の無い暗がりは重なっても溶け合うだけ。
 static const float SUBTITLE_OUTLINE_PX     = 1.5f;		// 字の縁取りの太さ(px)
 static const int   SUBTITLE_OUTLINE_ALPHA  = 200;		// 縁取りの濃さ
-//--- 箱の縁の飾り枠(2026-12-08 試し: Kenney「Fantasy UI Borders」CC0。線だけの枠 = 中は透明)。
-//    白い線の画像なので tint で色を付ける。番号を変えれば別の枠(Assets/UI/Kenney_FantasyUIBorders/Border/ の 000..031)。
-//    画像が無ければ枠なし(前と同じ角丸の箱)。
-static const char* const SUBTITLE_FRAME_IMAGE   = "Assets/UI/Kenney_FantasyUIBorders/Border/panel-border-009.png";
-static const float SUBTITLE_FRAME_SRC_CORNER    = 16.0f;	// 元画像(48px)で四隅の飾りが収まる大きさ(px)
-static const float SUBTITLE_FRAME_CORNER_PER_TEXT = 0.55f;	// 画面上の隅の大きさ = 文字の高さ × これ
-static const ImU32 SUBTITLE_FRAME_TINT          = IM_COL32(214, 178, 120, 150);	// 枠の色: くすんだ真鍮色、少し透ける(字より目立たせない)
-//--- 字幕の箱: 中身の矩形(x0,y0)-(x1,y1)の外側に余白を足した、半透明の暗い箱 + 飾り枠。余白と丸みは文字の高さから決める
+static const char* const SCRIM_IMAGE       = "Assets/UI/subtitle_scrim.png";	// 白 + アルファ: 左右の端 SCRIM_SRC_END と上下がなだらかに透明へ(Tools で生成)
+static const float SCRIM_SRC_END           = 0.25f;	// 画像の左右それぞれ、この幅(画像幅比)が透明へ消えていく部分。真ん中は一様
+static const float SCRIM_PAD_X_PER_TEXT    = 2.6f;	// 文字の左右に足す幅(= 消えていく部分の画面上の幅)= 文字の高さ × これ
+static const float SCRIM_PAD_Y_PER_TEXT    = 0.9f;	// 文字の上下に足す高さ = 文字の高さ × これ
+static const int   SCRIM_ALPHA             = 175;		// 一番濃い所(真ん中)の濃さ(0..255)
+static const float FALLBACK_PAD_PER_TEXT   = 0.6f;	// 画像が無い時の代わり: 角丸の箱の余白
+//--- 字幕の暗がり: 中身の矩形(x0,y0)-(x1,y1)の後ろに。左右は3スライス(端の消えていく部分は文の長さに関係なく同じ幅)
 void DrawSubtitleBox(ImDrawList* dl, float x0, float y0, float x1, float y1, float textPx, float alpha01)
 {
-	const float px = textPx * SUBTITLE_PAD_X_PER_TEXT, py = textPx * SUBTITLE_PAD_Y_PER_TEXT;
-	const ImVec2 a(x0 - px, y0 - py), b(x1 + px, y1 + py);
-	std::shared_ptr<Texture> frame = TextureCache::Get(SUBTITLE_FRAME_IMAGE);
-	const bool framed = frame && frame->GetResource();
-	dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, (int)(SUBTITLE_BOX_ALPHA * alpha01)), framed ? 0.0f : textPx * SUBTITLE_ROUND_PER_TEXT);	// 枠は角ばっている = 箱も角ばらせる
-	if (!framed) return;
-	const ImU32 tint = (SUBTITLE_FRAME_TINT & ~IM_COL32_A_MASK)
-	                 | ((ImU32)(((SUBTITLE_FRAME_TINT >> IM_COL32_A_SHIFT) & 0xFF) * alpha01) << IM_COL32_A_SHIFT);
-	DrawNineSlice(dl, frame.get(), a, b, SUBTITLE_FRAME_SRC_CORNER,
-	              textPx * SUBTITLE_FRAME_CORNER_PER_TEXT / SUBTITLE_FRAME_SRC_CORNER, tint);
+	const float px = textPx * SCRIM_PAD_X_PER_TEXT, py = textPx * SCRIM_PAD_Y_PER_TEXT;
+	const ImU32 col = IM_COL32(0, 0, 0, (int)(SCRIM_ALPHA * alpha01));
+	std::shared_ptr<Texture> tex = TextureCache::Get(SCRIM_IMAGE);
+	if (!tex || !tex->GetResource())
+	{
+		const float p = textPx * FALLBACK_PAD_PER_TEXT;
+		dl->AddRectFilled(ImVec2(x0 - p, y0 - p * 0.5f), ImVec2(x1 + p, y1 + p * 0.5f), col, p * 0.5f);
+		return;
+	}
+	ImTextureID id = (ImTextureID)tex->GetResource();
+	const float ya = y0 - py, yb = y1 + py;
+	const float xs[4] = { x0 - px, x0, x1, x1 + px };
+	const float us[4] = { 0.0f, SCRIM_SRC_END, 1.0f - SCRIM_SRC_END, 1.0f };
+	for (int i = 0; i < 3; ++i)
+		dl->AddImage(id, ImVec2(xs[i], ya), ImVec2(xs[i + 1], yb), ImVec2(us[i], 0.0f), ImVec2(us[i + 1], 1.0f), col);
+}
+
+//--- メニューの矢印(2026-12-10: 自前の三角 → Kenney「UI Pack」CC0 の arrow_decorative)。
+//    画像は右向き・明るい灰色(縁は白)なので、色(tint)を掛けると文字と同じインクの色になる。左向きは u を 1→0 にして左右反転。
+//    center = 矢印の中心 / halfSize = 矢印の半分の大きさ(画像は正方形)。画像が無ければ前と同じ三角を描く。
+static const char* const MENU_ARROW_IMAGE = "Assets/UI/Kenney_UIPack/arrow_decorative_e.png";
+static const char* const SPEECH_BOX_IMAGE = "Assets/UI/Kenney_UIPack/input_square.png";	// 主人公の独白の白い対話框(Kenney UI Pack, CC0)
+static void DrawMenuArrow(ImDrawList* dl, ImVec2 center, float halfSize, bool pointRight, ImU32 tint)
+{
+	std::shared_ptr<Texture> tex = TextureCache::Get(MENU_ARROW_IMAGE);
+	if (!tex || !tex->GetResource())
+	{
+		const float s = pointRight ? 1.0f : -1.0f;
+		dl->AddTriangleFilled(ImVec2(center.x + halfSize * s, center.y), ImVec2(center.x - halfSize * s, center.y - halfSize),
+		                      ImVec2(center.x - halfSize * s, center.y + halfSize), tint);
+		return;
+	}
+	const ImVec2 p0(center.x - halfSize, center.y - halfSize), p1(center.x + halfSize, center.y + halfSize);
+	dl->AddImage((ImTextureID)tex->GetResource(), p0, p1,
+	             ImVec2(pointRight ? 0.0f : 1.0f, 0.0f), ImVec2(pointRight ? 1.0f : 0.0f, 1.0f), tint);
+}
+//--- 同じ矢印を任意の向きへ回して描く(目印の ▼ / 画面端の矢印)。dir = 先端の向き(長さ1、画面座標 = y が下)。
+//    画像の右向き(+u)を dir に、下向き(+v)を dir の直交方向に合わせた四角形へ貼る。画像が無ければ三角。
+static void DrawMenuArrowDir(ImDrawList* dl, ImVec2 center, float halfSize, ImVec2 dir, ImU32 tint)
+{
+	const ImVec2 n(-dir.y, dir.x);	// 画像の下向き(+v)
+	std::shared_ptr<Texture> tex = TextureCache::Get(MENU_ARROW_IMAGE);
+	if (!tex || !tex->GetResource())
+	{
+		dl->AddTriangleFilled(ImVec2(center.x + dir.x * halfSize, center.y + dir.y * halfSize),
+		                      ImVec2(center.x - dir.x * halfSize + n.x * halfSize, center.y - dir.y * halfSize + n.y * halfSize),
+		                      ImVec2(center.x - dir.x * halfSize - n.x * halfSize, center.y - dir.y * halfSize - n.y * halfSize), tint);
+		return;
+	}
+	auto corner = [&](float su, float sv) { return ImVec2(center.x + (dir.x * su + n.x * sv) * halfSize, center.y + (dir.y * su + n.y * sv) * halfSize); };
+	dl->AddImageQuad((ImTextureID)tex->GetResource(), corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1),
+	                 ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
 }
 
 //--- 縁取りの字: 同じ字を暗い色で 8 方向に少しずらして下に敷き、その上に本体(シェーダ無しの安価な縁取り)。縁取りの濃さは字の淡出に合わせる
@@ -325,21 +365,59 @@ ImVec2 MeasurePromptLine(ImFont* f, float px, const char* text)
 	return ImVec2(w, lineH);
 }
 
-void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text)
+//--- UTF-8 の文字数(続きのバイト 10xxxxxx を数えない)/ 先頭から n 文字分のバイト数
+static int Utf8Count(const char* s)
 {
-	if (!HasPromptTokens(text)) { DrawOutlinedText(dl, f, px, x, y, col, text); return; }
+	int n = 0;
+	for (; *s; ++s) if ((*s & 0xC0) != 0x80) ++n;
+	return n;
+}
+static size_t Utf8PrefixBytes(const char* s, int n)
+{
+	size_t i = 0;
+	for (; s[i]; ++i)
+		if ((s[i] & 0xC0) != 0x80 && n-- <= 0) break;
+	return i;
+}
+
+//--- 文字送り(タイプライター演出)用: 行の「文字数」= 文字1つ = 1、ボタンの絵のまとまり1つ = 1
+int PromptLineChars(const char* text)
+{
+	if (!text) return 0;
+	if (!HasPromptTokens(text)) return Utf8Count(text);
+	int n = 0;
+	for (const InputPrompts::Piece& p : InputPrompts::Pieces(text))
+		n += (p.nIcons > 0) ? 1 : Utf8Count(p.text.c_str());
+	return n;
+}
+
+//--- maxChars >= 0 なら先頭から maxChars 文字だけ描く(文字送り)。位置は全文を描く時と同じ = 字が出ても行が動かない
+void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text, int maxChars)
+{
+	if (maxChars < 0) maxChars = INT_MAX;
+	if (!HasPromptTokens(text))
+	{
+		const std::string part(text, Utf8PrefixBytes(text, maxChars));
+		DrawOutlinedText(dl, f, px, x, y, col, part.c_str());
+		return;
+	}
 	const float lineH = f->CalcTextSizeA(px, FLT_MAX, 0.0f, "A").y;
 	const float icon  = px * PROMPT_ICON_SCALE;
 	const int   a     = (int)((col >> IM_COL32_A_SHIFT) & 0xFF);
 	const float cy    = y + lineH * 0.5f;
 	for (const InputPrompts::Piece& p : InputPrompts::Pieces(text))
 	{
+		if (maxChars <= 0) return;
 		if (p.nIcons == 0)
 		{
-			DrawOutlinedText(dl, f, px, x, y, col, p.text.c_str());
+			const int n = Utf8Count(p.text.c_str());
+			const std::string part(p.text.c_str(), Utf8PrefixBytes(p.text.c_str(), maxChars));
+			DrawOutlinedText(dl, f, px, x, y, col, part.c_str());
 			x += f->CalcTextSizeA(px, FLT_MAX, 0.0f, p.text.c_str()).x;
+			maxChars -= n;
 			continue;
 		}
+		--maxChars;
 		x += px * PROMPT_ICON_PAD;
 		for (int k = 0; k < p.nIcons; ++k)
 		{
@@ -359,7 +437,7 @@ void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsig
 }
 
 //--- 1行の字幕を画面中央に(主人公の独白・翻面の状況説明・過熱の警告・一言の目標)。{Use} 等の印はボタンの絵になる
-static void DrawSubtitle(const char* text, float cyRatio, float textPx, ImFont* font, ImU32 col)
+static void DrawSubtitle(const char* text, float cyRatio, float textPx, ImFont* font, ImU32 col, int maxChars = -1)	// maxChars: 文字送り(暗がりは全文の大きさで先に出る)
 {
 	if (!text || !text[0]) return;
 	ImDrawList* dl = HudDrawList();
@@ -369,7 +447,7 @@ static void DrawSubtitle(const char* text, float cyRatio, float textPx, ImFont* 
 	const float a01 = ((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;	// 字の淡出に箱も合わせる
 	const ImVec2 tp((disp.x - ts.x) * 0.5f, disp.y * cyRatio - ts.y * 0.5f);
 	DrawSubtitleBox(dl, tp.x, tp.y, tp.x + ts.x, tp.y + ts.y, textPx, a01);
-	DrawPromptLine(dl, f, textPx, tp.x, tp.y, col, text);
+	DrawPromptLine(dl, f, textPx, tp.x, tp.y, col, text, maxChars);
 }
 
 //--- 操作説明を1行に並べる: [アイコン…] 一言 　[アイコン…] 一言 …(画面中央揃え)。
@@ -814,8 +892,8 @@ void SceneForge::DrawTitleTimeOfDay(float alpha)
 	x += f->CalcTextSizeA(px, FLT_MAX, 0.0f, label).x + px * GAP_K;
 	const ImVec2 lc(x + a, my), rc(x + a * 2.0f + px * (GAP_K * 2.0f + VALUE_W_K), my);
 	const bool canL = m_timeOfDayIdx > 0, canR = m_timeOfDayIdx < TIME_OF_DAY_COUNT - 1;
-	dl->AddTriangleFilled(ImVec2(lc.x - a, my), ImVec2(lc.x + a * 0.7f, my - a), ImVec2(lc.x + a * 0.7f, my + a), canL ? ink : off);
-	dl->AddTriangleFilled(ImVec2(rc.x + a, my), ImVec2(rc.x - a * 0.7f, my - a), ImVec2(rc.x - a * 0.7f, my + a), canR ? ink : off);
+	DrawMenuArrow(dl, lc, a, false, canL ? ink : off);
+	DrawMenuArrow(dl, rc, a, true,  canR ? ink : off);
 	const char* value = TimeOfDayName(m_timeOfDayIdx);
 	const float vw = f->CalcTextSizeA(px, FLT_MAX, 0.0f, value).x;
 	const float vx = (lc.x + rc.x - vw) * 0.5f;
@@ -881,7 +959,9 @@ void SceneForge::DrawPlayUI()
 		// 下の列の「一言の目標」の欄。見た目は字幕と同じ半透明の箱(DrawSubtitle)= 背景の絵を替える時はそこ1か所だけ直す。
 		//   旧: 画面上の羊皮紙の紙片(2026-11 審査会: UI が4か所に散る → 下の1列へ)。箱ごと淡入して浮き上がる
 		float y = HUD_GOAL_Y_RATIO + RISE_RATIO * (1.0f - t);
-		DrawSubtitle(text, y, jp->FontSize * TEXT_SCALE, jp, (GOAL_COL & ~IM_COL32_A_MASK) | ((ImU32)(255 * t) << IM_COL32_A_SHIFT));
+		// 文字送り: 文が変わった瞬間から1文字ずつ(UpdateTypewriterVoice が出た文字数で話し音を鳴らす)
+		m_goalTypeShown = (int)fminf((float)PromptLineChars(text), fmaxf(0.0f, m_time - m_guideChangedAt) * TYPE_CHARS_PER_SEC);
+		DrawSubtitle(text, y, jp->FontSize * TEXT_SCALE, jp, (GOAL_COL & ~IM_COL32_A_MASK) | ((ImU32)(255 * t) << IM_COL32_A_SHIFT), m_goalTypeShown);
 	}
 	DrawStepBanner();	// 工程が進んだ瞬間の札(工程リストへ飛んで行く)
 
@@ -891,6 +971,25 @@ void SceneForge::DrawPlayUI()
 
 	// ※KCD2式: 画面中心の準心は「置かない」。鎚が画面中心に固定 = 鎚そのものが照準(CameraAim.cpp)。
 
+	// 打撃の判定(PERFECT / GOOD / WEAK): 下の列ではなく、鎚(= 画面中心の照準)の右上に浮かんで消える(2026-12-09)。
+	//   判定は「今の一打」への返事 = 目を向けている所に出す(アクションゲームの判定文字と同じ)。箱は付けず縁取りの字だけ。
+	//   下の列は主人公の独白と案内だけになり、案内の一言と重ならない。
+	if (m_popupLife > 0.0f && m_popupIsJudge)
+	{
+		const float JUDGE_X     = 0.58f;	// 文字の中心の横位置(画面幅比)= 鎚の右
+		const float JUDGE_Y     = 0.40f;	// 出た瞬間の縦位置(画面高さ比)= 鎚の上
+		const float JUDGE_RISE  = 0.04f;	// 消えるまでに上へ動く量(画面高さ比)
+		const float JUDGE_SCALE = 1.15f;	// 文字の大きさ(日本語フォントの基本の大きさに対する比)
+		const float life = fminf(m_popupLife / POPUP_LIFE, 1.0f);	// 1 → 0
+		const float px = jp->FontSize * JUDGE_SCALE;
+		ImFont* jf = DebugUI::FontJPFor(px);
+		const ImVec2 disp = ImGui::GetIO().DisplaySize;
+		const ImVec2 sz = jf->CalcTextSizeA(px, FLT_MAX, 0.0f, m_popupText);
+		const float y = disp.y * (JUDGE_Y - JUDGE_RISE * (1.0f - life));
+		DrawOutlinedText(HudDrawList(), jf, px, disp.x * JUDGE_X - sz.x * 0.5f, y - sz.y * 0.5f,
+		                 (m_popupCol & 0x00FFFFFF) | ((unsigned int)(life * 255) << 24), m_popupText);
+	}
+
 	// 下の列の「独白」の欄: 1つの欄を優先順で使う(重ねると読めない)。過熱の警告 > 主人公の独白 > 翻面の状況の字幕。
 	{
 		const ImU32 BEAT_COL       = IM_COL32(255, 230, 180, 220);	// 翻面の運鏡中の状況説明(少し淡く)
@@ -898,21 +997,54 @@ void SceneForge::DrawPlayUI()
 		const float POPUP_SCALE    = 0.95f;
 		const float OVERHEAT_SCALE = 1.1f;
 		const float OVERHEAT_BLINK = 12.0f;		// 点滅の速さ(rad/秒)
-		const char* line = nullptr; ImU32 col = 0; float scale = 1.0f;
+		const char* line = nullptr; ImU32 col = 0; float scale = 1.0f; int monoChars = -1;
 		if (m_forging.Heat() > OVERHEAT)
 		{
 			const float p = 0.5f + 0.5f * sinf(m_time * OVERHEAT_BLINK);
 			line = (const char*)u8"！！　過熱　！！"; col = IM_COL32(255, 70, 50, (int)(150 + p * 105)); scale = OVERHEAT_SCALE;
 		}
-		else if (m_popupLife > 0.0f)	// 打撃などの独白(KCD式の負向フィードバック)。時間で淡出
+		else if (m_popupLife > 0.0f && !m_popupIsJudge)	// 誤打などの独白(KCD式の負向フィードバック)。時間で淡出
 		{
 			const float a = fminf(m_popupLife / POPUP_LIFE, 1.0f);
 			line = m_popupText; col = (m_popupCol & 0x00FFFFFF) | ((unsigned int)(a * 255) << 24); scale = POPUP_SCALE;
+			m_monoTypeShown = (int)fminf((float)PromptLineChars(m_popupText), fmaxf(0.0f, m_time - m_popupSince) * TYPE_CHARS_PER_SEC);
+			monoChars = m_monoTypeShown;	// 独白だけ文字送り(過熱の警告・翻面の状況は一度に出す)
 		}
 		else if (m_flipPhase == FlipPhase::Holding && CurrentFlipBeat() == FlipBeat::Tongs) { line = (const char*)u8"火ばさみを手に取る…";   col = BEAT_COL; scale = BEAT_SCALE; }
 		else if (m_flipPhase == FlipPhase::Holding && CurrentFlipBeat() == FlipBeat::Grip)  { line = (const char*)u8"刃を掴んでいる…";       col = BEAT_COL; scale = BEAT_SCALE; }
 		else if (m_flipPhase == FlipPhase::PutBack)                                          { line = (const char*)u8"火ばさみを戻している…"; col = BEAT_COL; scale = BEAT_SCALE; }
-		if (line) DrawSubtitle(line, HUD_MONOLOGUE_Y_RATIO, jp->FontSize * scale, jp, col);
+		std::shared_ptr<Texture> speechBox = TextureCache::Get(SPEECH_BOX_IMAGE);
+		if (line && monoChars >= 0 && speechBox && speechBox->GetResource())
+		{
+			// 主人公の独白 = 画面右の白い対話框に、文字送りで(2026-12-10 ユーザー: 下の列でなく右に白い対話框)。
+			//   下の列(目標・操作)と場所を分ける = 「ゲームの案内」と「主人公の声」が混ざらない。
+			//   框は Kenney「UI Pack」(CC0)の input_square = 白・細い灰の縁・角丸。9-slice で文の長さに合わせる。
+			//   字の色は白の上で読める様に暗くする(色分けの色相は残す: 冷たい=青み / 熱すぎ=赤み)。
+			const float SPEECH_CX       = 0.79f;	// 対話框の中心の横位置(画面幅比)= 金床の右の空いている壁
+			const float SPEECH_CY       = 0.47f;	// 同 縦位置(画面高さ比)
+			const float SPEECH_TEXT_K   = 0.85f;	// 字の大きさ(日本語フォントの基本の大きさに対する比)
+			const float SPEECH_PAD_X_K  = 1.0f;		// 字の左右の余白(字の高さに対する比)
+			const float SPEECH_PAD_Y_K  = 0.6f;		// 字の上下の余白(同)
+			const float SPEECH_CORNER_K = 0.5f;		// 角丸の大きさ(字の高さに対する比)
+			const float SPEECH_SRC_CORNER = 28.0f;	// 元画像(128px)で角丸が収まる大きさ(px)
+			const float SPEECH_INK_K    = 0.45f;	// 字の色の暗さ(元の色 × これ)
+			const float px = jp->FontSize * SPEECH_TEXT_K;
+			ImFont* sf = DebugUI::FontJPFor(px);
+			const ImVec2 disp = ImGui::GetIO().DisplaySize;
+			const ImVec2 ts = MeasurePromptLine(sf, px, line);	// 全文の大きさ = 字が出ても框の大きさは変わらない
+			const float a01 = ((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;
+			const float cx = disp.x * SPEECH_CX, cy = disp.y * SPEECH_CY;
+			const ImVec2 pa(cx - ts.x * 0.5f - px * SPEECH_PAD_X_K, cy - ts.y * 0.5f - px * SPEECH_PAD_Y_K);
+			const ImVec2 pb(cx + ts.x * 0.5f + px * SPEECH_PAD_X_K, cy + ts.y * 0.5f + px * SPEECH_PAD_Y_K);
+			DrawNineSlice(HudDrawList(), speechBox.get(), pa, pb, SPEECH_SRC_CORNER, px * SPEECH_CORNER_K / SPEECH_SRC_CORNER,
+			              IM_COL32(255, 255, 255, (int)(255 * a01)));
+			const ImU32 ink = IM_COL32((int)((col & 0xFF) * SPEECH_INK_K), (int)(((col >> 8) & 0xFF) * SPEECH_INK_K),
+			                           (int)(((col >> 16) & 0xFF) * SPEECH_INK_K), (int)(255 * a01));
+			// 白い框の上なので縁取りは付けない(暗い縁は滲んで見える)= 素の字。独白に {Use} 等の印は無い
+			const std::string shown(line, Utf8PrefixBytes(line, monoChars));
+			HudDrawList()->AddText(sf, px, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), ink, shown.c_str());
+		}
+		else if (line) DrawSubtitle(line, HUD_MONOLOGUE_Y_RATIO, jp->FontSize * scale, jp, col, monoChars);
 	}
 
 	// KCD式: 「叩く場所」は指示しない。誤打時だけ主人公の独白(m_popupText)で知らせる。
@@ -1333,6 +1465,13 @@ const char* SceneForge::GuideFor(Station& goal) const
 		if (heat > QUENCH_MAX_TEMP) return (const char*)u8"熱すぎる。赤い所から外れるまで少し冷ます";	// 窓の上限(行き先は水槽のまま)
 		return st.instruction;
 
+	case StepName::TestCut:
+		// 藁人形の前に立つまでは「剣ができた → 藁人形の所へ」だけ。斬り方(長押しで構える…)は藁人形の前で出す
+		//   (2026-12-10 ユーザー: 遠くで操作の説明まで並べると説明書きの様で不自然だった)
+		if (m_walkMode || m_station != Station::TestCut)
+			return (const char*)u8"剣が完成した。藁人形の所へ行って、試し切りをしよう";
+		return st.instruction;
+
 	default:
 		return st.instruction;
 	}
@@ -1607,10 +1746,10 @@ void SceneForge::DrawObjectiveMarker()
 	if (onScreen)
 	{
 		sy += sinf(m_time * BOB_FREQ) * disp.y * BOB_AMP;
-		// ▼(先端が行き先を指す)
-		ImVec2 p0(sx - s, sy - s * TRI_H), p1(sx + s, sy - s * TRI_H), p2(sx, sy);
-		dl->AddTriangleFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x + 1, p1.y + 1), ImVec2(p2.x + 1, p2.y + 1), shd);
-		dl->AddTriangleFilled(p0, p1, p2, col);
+		// ▼(先端が行き先を指す)= メニューと同じ矢印の画像を下向きに(2026-12-10。旧: 自前の三角)
+		const float half = s * TRI_H * 0.5f;
+		DrawMenuArrowDir(dl, ImVec2(sx + 1, sy - half + 1), half, ImVec2(0, 1), shd);
+		DrawMenuArrowDir(dl, ImVec2(sx, sy - half), half, ImVec2(0, 1), col);
 		float px = disp.y * LABEL_RATIO;
 		ImVec2 ls = jp->CalcTextSizeA(px, FLT_MAX, 0.0f, label);
 		ImVec2 lp(sx - ls.x * 0.5f, sy - s * TRI_H - ls.y - disp.y * LABEL_GAP);
@@ -1629,12 +1768,10 @@ void SceneForge::DrawObjectiveMarker()
 	float hw = disp.x * 0.5f - edge, hh = disp.y * 0.5f - edge;
 	float t = fminf(fabsf(dx) > 1e-4f ? hw / fabsf(dx) : FLT_MAX, fabsf(dy) > 1e-4f ? hh / fabsf(dy) : FLT_MAX);
 	ImVec2 c(disp.x * 0.5f + dx * t, disp.y * 0.5f + dy * t);
-	// 矢印(先端が行き先の方向)
-	ImVec2 n(-dy, dx);	// 向きに直交
-	ImVec2 tip (c.x + dx * s * ARROW_TIP, c.y + dy * s * ARROW_TIP);
-	ImVec2 b0  (c.x - dx * s * ARROW_BACK + n.x * s, c.y - dy * s * ARROW_BACK + n.y * s);
-	ImVec2 b1  (c.x - dx * s * ARROW_BACK - n.x * s, c.y - dy * s * ARROW_BACK - n.y * s);
-	dl->AddTriangleFilled(tip, b0, b1, col);
+	// 矢印(先端が行き先の方向)= 同じ矢印の画像を回して。先端 c+dir*TIP / 根元 c-dir*BACK の間に収める
+	const float half = s * (ARROW_TIP + ARROW_BACK) * 0.5f;
+	const float mid  = s * (ARROW_TIP - ARROW_BACK) * 0.5f;
+	DrawMenuArrowDir(dl, ImVec2(c.x + dx * mid, c.y + dy * mid), half, ImVec2(dx, dy), col);
 	float px = disp.y * LABEL_RATIO;
 	ImVec2 ls = jp->CalcTextSizeA(px, FLT_MAX, 0.0f, label);
 	// 文字は矢印の内側(画面中心寄り)に置く=画面からはみ出さない
@@ -1911,7 +2048,7 @@ int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int
 		if (isSel)
 		{
 			const float m = disp.y * MARK_RATIO, my = cy + ipx * 0.5f, mx = tx - m * (1.0f + MARK_GAP);
-			dl->AddTriangleFilled(ImVec2(mx - m, my - m), ImVec2(mx - m, my + m), ImVec2(mx + m * 0.6f, my), INK_SEL);
+			DrawMenuArrow(dl, ImVec2(mx, my), m, true, INK_SEL);
 		}
 		// 右端の印: ○ = まだ / ○に✓ = 済(課程の一覧)
 		if (marks && marks[i] > 0)
@@ -2328,8 +2465,8 @@ void SceneForge::DrawOptionsMenu()
 			const float vx1 = xR - a * 2.0f, vx0 = vx1 - disp.x * VALUE_W_RATIO;
 			const ImVec2 lc(vx0 - a * 1.5f, my), rc(xR - a, my);
 			const bool canL = idx > 0, canR = idx < nStep - 1;
-			dl->AddTriangleFilled(ImVec2(lc.x - a, my), ImVec2(lc.x + a * 0.7f, my - a), ImVec2(lc.x + a * 0.7f, my + a), canL ? ink : INK_OFF);
-			dl->AddTriangleFilled(ImVec2(rc.x + a, my), ImVec2(rc.x - a * 0.7f, my - a), ImVec2(rc.x - a * 0.7f, my + a), canR ? ink : INK_OFF);
+			DrawMenuArrow(dl, lc, a, false, canL ? ink : INK_OFF);
+			DrawMenuArrow(dl, rc, a, true,  canR ? ink : INK_OFF);
 			const ImVec2 vs = f->CalcTextSizeA(ipx, FLT_MAX, 0.0f, value);
 			dl->AddText(f, ipx, ImVec2((vx0 + vx1 - vs.x) * 0.5f, cy), ink, value);
 			if (click && hit(ImVec2(lc.x - a * 2, my - a * 2), ImVec2(lc.x + a * 2, my + a * 2))) m_optionsStep = -1;
