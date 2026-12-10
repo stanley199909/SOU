@@ -80,6 +80,7 @@
 - Kenney (CC0): 操作キーのアイコン
 - Kenney "UI Pack" (CC0, www.kenney.nl): メニューの矢印(arrow_decorative。選んでいる項目の印 / 左右の切り替え / 行き先の目印)、白い対話框(input_square。主人公の独白)。色はゲーム内で付ける(2026-12-10)
 - Dragon Studio (Pixabay): 試し切りで藁人形を斬り落とす音 (Assets/Sound/SE/cut_sever.wav。2026-12-08)
+- SE: Conte de Fées / こんとどぅふぇ (https://conte-de-fees.com/。商用可・クレジット任意・音源ファイルの再配布禁止): 文字送りの話し音 = Video Editing「Narration phrase break」ve20261115_narration_clause_01 (Assets/Sound/SE/ui_text_blip.wav。先頭 0.09 秒に切り出し・モノラル化・音量正規化・フェード。2026-12-10)
   "Sword Slice" (pixabay sound id 393847) / "Sword Slice 2" (393845) / "Violent Sword Slice" (393839)  https://pixabay.com/users/dragon-studio-38165424/
   License: Pixabay Content License (クレジット任意。感謝を込めて記載)
   加工: 発音の頭へ揃える(先頭の無音を除去)・ステレオ → モノラル・44.1 kHz 16-bit WAV 化・ピーク -3 dBFS へ正規化・末尾フェードアウト

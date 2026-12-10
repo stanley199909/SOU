@@ -37,6 +37,9 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 
 Copy-Item $exe (Join-Path $dist 'FORGE.exe')
 Copy-Item (Join-Path $proj 'assimp-vc142-mt.dll') $dist
+# SDL3.dll (gamepad input) is copied next to the Release exe by the post-build step; the game needs it at run time.
+$sdl = Join-Path (Split-Path $exe -Parent) 'SDL3.dll'
+if (Test-Path $sdl) { Copy-Item $sdl $dist } else { throw "SDL3.dll not found next to the Release exe: $sdl" }
 Copy-Item (Join-Path $proj 'forge.ico') $dist   # the shortcut points at this file (see 4)
 $credits = Join-Path $solDir 'CREDITS.txt'   # in the git repo (solution folder)
 if (Test-Path $credits) { Copy-Item $credits $dist }

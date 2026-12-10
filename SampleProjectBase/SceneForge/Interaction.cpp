@@ -321,6 +321,12 @@ namespace
 		const float SHADOW_PX = 2.0f;							// キーの絵の影のずれ
 		const float r = disp.y * PROMPT_R_RATIO;
 		const int   a = (int)(255 * alpha);
+		// 下の列(独白の欄・一言の目標・温度・操作)に掛からない様に、印と一言の下端がこの高さより下なら上へずらす
+		//   (2026-12-10: 炉を見下ろすと「鉄はここに無い」の E が目標の文に重なっていた)
+		const float BOTTOM_LIMIT_RATIO = 0.72f;	// 一言の暗がりの下端の上限(画面高さ比)= 独白の欄 0.75 の少し上
+		const float LABEL_SCRIM_K      = 0.9f;	// 一言の下に広がる暗がりの高さ(文字の高さ比)= DrawSubtitleBox の SCRIM_PAD_Y_PER_TEXT
+		const float bottom = c.y + r + disp.y * LABEL_GAP + disp.y * LABEL_RATIO * (1.0f + LABEL_SCRIM_K);
+		if (bottom > disp.y * BOTTOM_LIMIT_RATIO) c.y -= bottom - disp.y * BOTTOM_LIMIT_RATIO;
 		// キーの絵 = 他の案内と同じ Kenney Input Prompts の絵(2026-12-10。旧: 自前の暗い円 + キーの文字)。
 		//   今の機器の絵になる(キーボード = E / パッド = A)。絵が無ければ前と同じ円 + 文字。
 		const char* icon = InputPrompts::Icon(action);
