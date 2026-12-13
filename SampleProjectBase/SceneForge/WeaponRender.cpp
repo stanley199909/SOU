@@ -716,6 +716,10 @@ void SceneForge::BuildWeaponMorph()
 			vFace = vMinus + (vPlus - vMinus) * wPlus;
 			gFace = (plusIsFront ? gBack : gFront) + ((plusIsFront ? gFront : gBack) - (plusIsFront ? gBack : gFront)) * wPlus;
 		}
+		// 砥石では、見えている(上を向いた)面も「今研いでいる(下を向いた)面」の進み具合で光らせる(2026-12-13 審査会 12-12)。
+		//   実際に研いでいる面は砥石の側で見えない → 見える面が研いだ分だけ光る = 研いだ所が見て分かる。
+		//   物理的には裏の面の話だが、手応えを優先する(爽快感 > 写実)。砥石を離れると各面の本当の値に戻る。
+		if (atGrind) gFace = ground;
 
 		XMVECTOR posO, nrmO, posF, nrmF;
 		morphAt(i, pOutline, ground, posO, nrmO);
@@ -723,6 +727,43 @@ void SceneForge::BuildWeaponMorph()
 		// 輪郭側の位置を基に、厚み軸の成分だけ面側の値に差し替える。
 		XMFLOAT3 lp; XMStoreFloat3(&lp, posO);
 		if (ta >= 0) { XMFLOAT3 lf; XMStoreFloat3(&lf, posF); (&lp.x)[ta] = (&lf.x)[ta]; }
+		// 研ぐ前の「厚く鈍い刃」(2026-12-13 審査会 12-12 + ユーザーの示意図 第3版で決定)。砥石の上でだけ。
+		//   砥石の視点は刃を「刃先の方から」見る = 画面の線の太さ = 刃の厚み。だから変化は厚みと切っ先に付ける
+		//   (前の案 = 刃先を幅の内側へ引っ込める は視線の方向の動きで見えなかった)。
+		//   研いでいない分(1 - ground、長手セルごと)だけ: ① 厚みを m_grindThick 倍(+ 長手に沿った軽いうねり)
+		//   ② 切っ先を丸く鈍くする(切っ先を引っ込め、その周りに丸い厚みを残す)。研ぐほど完成形(薄く平ら・尖った切っ先)へ。
+		//   写実より見て分かる事を優先した誇張(爽快感 > 写実)。剣の輪郭(先細り)は残す = 未完成の剣に見える。
+		if (atGrind && ns >= 3 && ta >= 0)
+		{
+			const float u = 1.0f - fminf(fmaxf(ground, 0.0f), 1.0f);	// 研いでいない度合い(1 = まだ / 0 = 研いだ)
+			const float lo = fmn[la], hi = fmx[la];
+			const float len = fmaxf(hi - lo, 1e-6f);
+			const float s = ((&lp.x)[la] - lo) / len;					// 長手 0..1
+			const float tipSign = (float)SwordTipSign();
+			float dTip = (tipSign > 0.0f) ? 1.0f - s : s;				// 切っ先からの距離(長さ比。0 = 切っ先)
+			// ② 切っ先を引っ込める: 切っ先の帯(GRIND_TIP_ZONE)を一次式で縮める = 頂点の並びが入れ替わらない
+			const float pull = m_grindTipRound * u;
+			if (dTip < GRIND_TIP_ZONE)
+			{
+				dTip = GRIND_TIP_ZONE * pull + dTip * (1.0f - pull);
+				const float sNew = (tipSign > 0.0f) ? 1.0f - dTip : dTip;
+				(&lp.x)[la] = lo + sNew * len;
+			}
+			// ① 厚み: 中心面から m_grindThick 倍(研いでいない分だけ)。うねり = 長手の正弦波で倍率を少し揺らす
+			const float tc = (fmn[ta] + fmx[ta]) * 0.5f;
+			const float h  = (&lp.x)[ta] - tc;
+			const float wave = 1.0f + m_grindWave * sinf(s * GRIND_WAVE_COUNT * DirectX::XM_2PI);
+			float hNew = h * (1.0f + (m_grindThick - 1.0f) * u * wave);
+			// ② の続き: 切っ先の周りに丸い厚みを残す(引っ込めた切っ先から GRIND_TIP_CAP の長さで、厚みが 0 → いっぱいへ丸く立ち上がる)
+			if (fabsf(h) > 1e-7f && pull > 0.0f && dTip < GRIND_TIP_ZONE + GRIND_TIP_CAP)	// 切っ先の周りだけ
+			{
+				const float capH = (fmx[ta] - fmn[ta]) * 0.5f * m_grindThick * u;	// 丸い切っ先の厚み(半分)
+				const float x = fminf(fmaxf((dTip - GRIND_TIP_ZONE * pull) / GRIND_TIP_CAP, 0.0f), 1.0f);
+				const float cap = capH * sqrtf(x);	// 円に近い立ち上がり(x = 0 で 0、すぐに太くなる)
+				if (fabsf(hNew) < cap) hNew = (h > 0.0f) ? cap : -cap;
+			}
+			(&lp.x)[ta] = tc + hNew;
+		}
 
 		// 焼き戻しの色: 刃の中央(背)ほど先に進み、両側の刃先が一番遅れる(差別焼き戻し)。刃先の値 = そのセルの m_temperCell。
 		//   wn = 幅の正規化座標(0 = 中央 / 1 = 刃先)。刃先の色がまだ 0 の所は色なし。
@@ -811,6 +852,7 @@ void SceneForge::DrawWeapon()
 		XMFLOAT4 scale2;	// x 叩く前から剥がれている割合, y 反射を描く(診断), z 発光を描く(診断), w 法線マップ有り
 		XMFLOAT4 temperKey[TEMPER_KEYS];	// 焼き戻しの色の表(xyz = 色, w = 位置)。表は C++ が持つ=色見本(HUD)と刃が同じ色になる
 		XMFLOAT4 temperFilm;				// x 膜が「はっきり付いた」とみなす位置
+		XMFLOAT4 grind;					// x 研ぎの見た目を使う(研ぎの工程から磨く前まで 1), y 研いでいない鋼の明るさ, z その粗さ, w 研いだ鋼の粗さ
 	} wp{};
 	for (int k = 0; k < TEMPER_KEYS; ++k)
 		wp.temperKey[k] = { TEMPER_COLOR_TABLE[k][1], TEMPER_COLOR_TABLE[k][2], TEMPER_COLOR_TABLE[k][3], TEMPER_COLOR_TABLE[k][0] };
@@ -829,6 +871,9 @@ void SceneForge::DrawWeapon()
 	//   結算の完成した剣も磨いてある(2026-11-09 F5: GAME_PLAY だけを見ていたので、結算で黒い鍛造肌に戻っていた)
 	const bool polished = (m_state == GAME_PLAY && StepReached(StepName::Temper)) || (m_state == GAME_RESULT && m_resultHilt);
 	wp.material = { mat.roughness, mat.metallic, polished ? 1.0f : 0.0f, 0.0f };
+	// 研ぎの見た目: 研ぎの工程に入ってから磨く(焼き戻し)まで。研いでいない鋼 = 暗く艶なし / 研いだセル = 明るく艶あり(2026-12-13)
+	const bool grindLook = (m_state == GAME_PLAY) && StepReached(StepName::Grind) && !polished;
+	wp.grind    = { grindLook ? 1.0f : 0.0f, m_grindUngroundTint, m_grindUngroundRough, m_grindPolishRough };
 	wp.hot      = { m_wpHotReflect, m_wpHotTint, m_wpHotEmisMin, m_wpHotGain };
 	const bool hasNormal = m_wpNormalTex && m_wpNormalTex->GetResource() && LitRender::NormalMapsEnabled();	// 編集シーンの「Normal maps」は道具と共通
 	// マスクが読めない時は黒皮を出さない(灰色の既定テクスチャで全面が皮に覆われない様に)

@@ -28,6 +28,7 @@ cbuffer WpParam : register(b0)
     float4   scale2;     // x already fallen off at progress 0, y draw reflection (debug), z draw glow (debug), w has normal map
     float4   temperKey[8];   // tempering color table from the CPU (SceneForge::TEMPER_COLOR_TABLE): xyz color, w position
     float4   temperFilm;     // x position where the oxide film counts as fully formed
+    float4   grind;          // x grinding look on (from the grind step until polished for tempering), y unground steel brightness, z unground roughness, w ground roughness
 };
 #include "SunShadow.hlsli"
 #include "Lighting.hlsli"
@@ -104,9 +105,15 @@ float4 main(PIN i) : SV_TARGET
     // (2026-10-26: the ground-edge band was removed -- seen edge-on at the grindstone it read as a glowing line,
     //  not as progress. Grinding progress is told by sparks / sound / the segment glint instead.)
     float  polish = max(material.z, i.polish);   // polished before tempering, or ground on the stone (2026-11-01: the forged steel texture has dark stains; grinding takes them off)
-    float3 steel = lerp(tex.Sample(samp, i.uv).rgb, BARE_STEEL, polish);   // polished = bright bare steel (the dark forged surface would hide the colors)
+    // Grinding look (2026-12-13, review 12-12 "grinding shows no change"): from the grind step until the blade is
+    //   polished for tempering, unground steel is darker and matte, ground steel bright and glossy (it mirrors the
+    //   fire) -> the ground length cells read as a bright run along the blade, no UI needed. grind.x = 0 elsewhere.
+    float3 forged = tex.Sample(samp, i.uv).rgb * lerp(1.0, grind.y, grind.x);
+    float3 steel = lerp(forged, BARE_STEEL, polish);   // polished = bright bare steel (the dark forged surface would hide the colors)
     steel *= TemperTint(i.temper);   // tempering oxide film (0 = none). The CPU makes the spine run ahead of the edges
-    float  rough = clamp(lerp(material.x, POLISHED_ROUGH, polish), MIN_ROUGHNESS, 1);
+    float  roughUnground = lerp(material.x, grind.z, grind.x);
+    float  roughPolished = lerp(POLISHED_ROUGH, grind.w, grind.x);
+    float  rough = clamp(lerp(roughUnground, roughPolished, polish), MIN_ROUGHNESS, 1);
     // The oxide film is a thin non-metal layer: where it has formed, part of the light is scattered by the film
     // (diffuse) instead of mirrored by the metal. A pure metal only shows what it reflects -> in the dark smithy
     // the colors were invisible (2026-10-19). Lowering the metallic where the film is gives the colors body.

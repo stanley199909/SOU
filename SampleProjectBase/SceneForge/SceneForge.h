@@ -401,6 +401,17 @@ private:
 	//--- 研ぎの自動仕上げ(2026-11 審査会: 初めての人が「最後の数か所」を探して止まった)。面の研ぎが m_grindAutoFinish に届いたら、
 	//    残りは刃の根元 → 切っ先へ GRIND_SWEEP_SEC かけて1セルずつ仕上がる(磨いた面が根元から光って走る + 光芒が付いて行く)。
 	float m_grindAutoFinish = 0.85f;					// この割合まで研いだら残りは自動で仕上がる(F5 で調整。1 = 自動仕上げなし)
+	//--- 研ぎの見た目(2026-12-13 審査会 12-12「研いでも変化が見えない」→ UI なしで進み具合が分かる様に)。F5 で調整、forge_tuning.txt "grindlook2"(旧 "grindlook" は4値=値の意味が違うので読まない)
+	//    研ぎの工程に入ってから磨くまで(焼き戻しの前)、研いでいない鋼は暗く艶なし / 研いだ所は明るく艶あり = 研いだセルが刃の長手で光って見える
+	float m_grindUngroundTint  = 0.55f;	// 研いでいない鋼の明るさ(鍛えた肌の色に掛ける。小 = 暗い = 研いだ所との差が大きい)
+	float m_grindUngroundRough = 0.60f;	// 研いでいない鋼の粗さ(大 = 艶なし)
+	float m_grindPolishRough   = 0.12f;	// 研いだ鋼の粗さ(小 = 炉の火や部屋がくっきり映る)。焼き戻し前の「磨き」の粗さ(PS_Wp POLISHED_ROUGH)とは別
+	float m_grindThick     = 2.0f;	// 研ぐ前の刃の厚み(完成形の何倍か)。研ぐほど 1 倍へ。砥石の上でだけ(線の太さ = 厚みとして見える)
+	float m_grindWave      = 0.15f;	// 研ぐ前の厚みのうねり(倍率の揺れ。0 = 平ら)= 表面がまだ整っていない
+	float m_grindTipRound  = 0.5f;	// 研ぐ前の切っ先の丸さ(切っ先の帯を引っ込める割合。0 = 尖ったまま)
+	static constexpr float GRIND_TIP_ZONE   = 0.06f;	// 切っ先の帯(刃の長さ比)= 引っ込める範囲
+	static constexpr float GRIND_TIP_CAP    = 0.04f;	// 丸い切っ先が厚み 0 からいっぱいに立ち上がる長さ(刃の長さ比)
+	static constexpr float GRIND_WAVE_COUNT = 3.0f;	// うねりの山の数(刃の長さあたり)
 	float m_grindSweepAt[ForgingSim::NSIDES] = { -1.0f, -1.0f };	// その面の仕上げが始まった時刻(m_time)。負 = まだ / もう済んだ
 	bool  m_grindSweepDone[ForgingSim::NSIDES] = {};	// その面の自動仕上げをもう使ったか(1回だけ。済んだ面を2度走らせない)
 	static constexpr float GRIND_SWEEP_SEC        = 0.8f;	// 根元 → 切っ先 を走り切る秒
@@ -1015,12 +1026,21 @@ private:
 	// 羊皮紙の選択パネル(一時停止メニューとタイトルのモード選択で共用)。クリックされた項目の番号を返す(無ければ -1)。
 	//   sel = 今選んでいる項目(マウスのホバーで書き換わる)。centerY = パネルの中心の縦位置(画面高さ比)。
 	//   marks = 項目ごとの右端の印(nullptr = 無し): 0 = 無し / 1 = ○(まだ) / 2 = ○に✓(済)。チュートリアルの課程の一覧が使う。
-	int   DrawChoicePanel(const char* head, const char* const* labels, int n, int& sel, float centerY, bool dimBack, const int* marks = nullptr);
+	//   icons = 項目ごとの左の絵の画像パス(nullptr = 無し。要素が nullptr の項目も無し)。白い剪影を文字のインク色で描く。難しさの選択が使う(鎚の大きさ=身分)。
+	int   DrawChoicePanel(const char* head, const char* const* labels, int n, int& sel, float centerY, bool dimBack, const int* marks = nullptr,
+	                      const char* const* icons = nullptr, const float* iconScales = nullptr);	// iconScales = 項目ごとの絵の大きさ(1 = 列いっぱい。nullptr = 全部 1)
 
 	//--- チュートリアル(2026-10-09 ユーザー要望: 初めての人向け)。タイトルで「チュートリアル / 通常モード」を選ぶ。
 	//    チュートリアルの時だけ: 右の説明パネル / 刃の未完成の所を青く光らせる / 温度ゲージの「ここで叩く」/ 研ぎの角度計 /
 	//    研ぎの誤りの案内をすぐ出す。通常モードの遊び方・判定は一切変えない(表示を足すだけ)。
-	enum class ModeItem { Apprentice, Craftsman, Meister, Tutorial, Quit, Count };	// 並び順 = 選択パネルの上から(難しさ3つ → チュートリアル → 終了は一番下=誤って選びにくい)
+	//    2026-12-13 (12-12 審査会): 難しさ3つを「ゲームを始める」1つにまとめ、選ぶと難しさの一覧が開く(チュートリアル → 課程の一覧と同じ形)。
+	enum class ModeItem { Start, Tutorial, Quit, Count };	// 並び順 = 選択パネルの上から(終了は一番下=誤って選びにくい)
+	//    難しさの一覧の行 = Difficulty の並び(0..2) + 最後の行 = 戻る
+	bool  m_diffSelectOpen = false;				// タイトルで難しさの一覧を開いているか
+	int   m_diffSel        = 0;					// 一覧で選んでいる行
+	int   m_diffRequest    = -1;				// 決定された行(描画側のクリック or キー)。次の UpdateTitle で実行
+	static constexpr int DIFFICULTY_COUNT = 3;	// Difficulty の数(一覧の「戻る」の行番号)
+	bool  TitleMenuOpen() const { return m_modeSelectOpen || m_courseSelectOpen || m_diffSelectOpen; }	// タイトルで何かの一覧を開いているか
 	//--- 難しさ = 鍛冶の身分(2026-11 審査会: 初心者向けの易しい道 + 上手い人と差が付く罰 + KCD2 の様に UI を消した道)。
 	//    見習い  = 遊びながら操作を教わる(旧「ガイド付き」= チュートリアルの課を順に出す)。冷打の罰なし
 	//    職人    = 案内は最小限(課は迷った時の救急だけ)。冷打で出来栄えが下がる
@@ -1629,6 +1649,39 @@ private:
 	void  NoteLessonMistake(LessonId id);		// 遊びのコードが誤りを報告する(空振り / 完成済みの所を叩く …)
 	void  UpdateLessons(float dt);				// 毎フレーム(Update): 進み/放置/救急/覚えた/確認音 と、出す課を決める
 	void  PopLesson(LessonState& l);			// 「できた」: 弾ける演出と確認音を予約
+	//--- 初めての一拍(2026-12-13 審査会 12-12「案内を読み飛ばす」→ ユーザー決定: 見習いだけ、工程ごとに初めての時だけ強制の一拍)。
+	//    画面を暗くし、見る物(鉄・刃・水槽・藁人形)だけ普段の明るさで残す(スポットライト)+ 主人公の独白で「何を見るか」を一言。
+	//    「どこを叩け」は言わない(見方だけ)。その工程の動作を1回すると解ける。ボタンで飛ばせない。2回目以降は出さない(思い出させない)。
+	//    いつ出すか / 何で解けるかは課(LessonActive / LessonMetric)を使い回す = 規則は1か所。表 FIRST_BEATS(Tutorial.cpp)= データ。
+	enum class FirstBeat { Heat, Forge, Grind, Quench, Temper, Cut, Count };
+	struct FirstBeatDef
+	{
+		FirstBeat   id;
+		LessonId    when;		// この課が意味を持つ状況になったら出す(LessonActive)
+		const char* line;		// 主人公の独白(UTF-8)= 何を見るか
+	};
+	static const FirstBeatDef FIRST_BEATS[(int)FirstBeat::Count];	// 表(Tutorial.cpp)。順番 = FirstBeat の順(行が多すぎればコンパイルエラー。足りないと空行になるので Count と揃える)
+	bool  m_beatSeen[(int)FirstBeat::Count] = {};	// その一拍をもう済ませたか(この回の中。ResetRunState で戻す)
+	int   m_beatActive = -1;					// 今出している一拍(-1 = 無し)
+	float m_beatBase   = 0.0f;					// 出した時の「できた」量(BeatMetric)。ここから増えたら解ける
+	float m_beatDim    = 0.0f;					// 暗さの濃さ 0..1(出る/消える時に滑らかに)
+	int   m_beatSpot   = -1;					// 暗幕が照らしている一拍(解けた後も淡出の間は同じ物を照らす)
+	bool  FirstBeatsOn() const;					// 一拍を出す回か(見習いの通常の一通りだけ。課程のチュートリアル・職人・マイスターは出さない)
+	float BeatMetric(FirstBeat b) const;		// 解ける量(単調に増える)。多くは課の量、研ぎ = 研ぎ上がったセルの数、焼き戻し = 刃先の色の進み
+	bool  BeatSpotShape(FirstBeat b, DirectX::XMFLOAT3& a, DirectX::XMFLOAT3& e, float& radius);	// 照らす形 = ワールドの線分 a-e + 半径(m)。画面ではカプセルの穴
+	void  UpdateFirstBeats(float dt);			// 毎フレーム(Update): 出す / 解く / 暗さ
+	void  DrawFirstBeatDim();					// 暗幕(穴あき)。HUD の一番下に描く=文字や案内は暗くならない
+	static constexpr float BEAT_DIM_ALPHA     = 0.68f;	// 暗幕の濃さ(0..1。示意図と同じ)
+	static constexpr float BEAT_FADE_SEC      = 0.35f;	// 暗くなる / 明るく戻るのにかかる秒
+	static constexpr float BEAT_IRON_RADIUS   = 0.08f;	// 鉄(刃)を照らす太さ(半径 m)= 刃の幅の半分 + 余裕
+	static constexpr float BEAT_SPOT_MAX_RATIO = 0.30f;	// 穴の太さ(半径)の最大(画面高さ比)= 手前に伸びる鉄でも画面が全部明るくならない
+	static constexpr float BEAT_NEAR_Z        = 0.05f;	// これよりカメラに近い所は切り落とす(m。カメラの後ろへ回った端が画面の反対側へ飛ばない様に)
+	static constexpr float BEAT_SPOT_MIN_RATIO = 0.08f;	// 楕円の半径の最小(画面高さ比)= 小さく映る物でも見える
+	static constexpr float BEAT_SPOT_FEATHER  = 0.35f;	// 楕円の縁のぼかしの幅(半径比)
+	static constexpr int   BEAT_SPOT_SEGMENTS = 64;		// 楕円の分割数
+	static constexpr float BEAT_TEMPER_DONE   = 0.05f;	// 焼き戻しの一拍: 刃先の色の位置(0 = 銀)がここまで進んだら「色が変わり始めた」
+	static constexpr float BEAT_DUMMY_HEIGHT  = 1.7f;	// 藁人形を照らす時の高さ(m。柱の根元から)
+	static constexpr float BEAT_DUMMY_RADIUS  = 0.35f;	// 〃 胴の太さの半分(m)
 	void  DrawLessonPrompts();					// 出している課の絵と一言(弾ける演出を含む)
 	void  DrawLessonAnim(const LessonDef& d, float alpha, float scale, unsigned int tint);	// 課の絵を種類で描き分け
 	//--- 画面下の中央の1列(2026-11 審査会: UI が4か所に散っていた → 1か所へ)。下から: 操作ガイド / 温度ゲージ / 一言の目標 / 独白。

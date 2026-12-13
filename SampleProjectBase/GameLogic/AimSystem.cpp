@@ -43,7 +43,7 @@ namespace AimSystem
 
 	Hit Raycast(const XMFLOAT3& camPos, const XMFLOAT3& camFwd,
 	            const XMMATRIX& world,
-	            const XMFLOAT3& lmin, const XMFLOAT3& lmax, int nseg)
+	            const XMFLOAT3& lmin, const XMFLOAT3& lmax, int nseg)		
 	{
 		Hit out; out.valid = false; out.seg = 0; out.t = 0.0f; out.world = XMFLOAT3(0, 0, 0);
 		if (nseg <= 0) return out;

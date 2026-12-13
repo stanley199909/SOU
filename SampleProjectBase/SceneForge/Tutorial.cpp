@@ -9,6 +9,7 @@
 #include "DebugUI.h"
 #include "Lerp.h"
 #include "Audio.h"
+#include "CameraBase.h"
 #include <cmath>
 #include <string>
 
@@ -951,5 +952,195 @@ void SceneForge::DrawLessonPrompts()
 		DrawLessonPicture(d.id, px, c.y, alpha, scale, tint);
 		DrawLessonAnim(d, alpha, scale, tint);
 		if (!popping && show) DrawLessonText(dl, d.text, c, disp.y * LESSON_ICON_RATIO * scale, alpha);	// 消えていく課の文は出さない(次の課の文と重なる)
+	}
+}
+
+//====================================================================
+//  初めての一拍(見習いだけ。工程ごとに初めての時だけ。2026-12-13 審査会 12-12 → ユーザー決定)
+//    画面を暗くして見る物だけ残し、主人公の独白で「何を見るか」を一言。その工程の動作を1回すると解ける。
+//    いつ出すか = 課の状況(LessonActive)。表の順番 = FirstBeat の順。
+//====================================================================
+const SceneForge::FirstBeatDef SceneForge::FIRST_BEATS[(int)SceneForge::FirstBeat::Count] =
+{
+	{ FirstBeat::Heat,   LessonId::WaitHot, (const char*)u8"鉄の色が熱さだ。明るい橙になれば叩ける" },
+	{ FirstBeat::Forge,  LessonId::Strike,  (const char*)u8"赤いうちに叩け。冷えたら炉へ戻す" },
+	{ FirstBeat::Grind,  LessonId::GrindRun,(const char*)u8"研いだ所は薄く明るくなる。暗く厚い所がまだだ" },
+	{ FirstBeat::Quench, LessonId::Plunge,  (const char*)u8"赤いうちに水へ沈め、かき回して冷ます" },
+	{ FirstBeat::Temper, LessonId::Temper,  (const char*)u8"刃先の色を見ろ。麦わら色から茶色で止める" },
+	{ FirstBeat::Cut,    LessonId::Slash,   (const char*)u8"構えて狙い、離して斬る" },
+};
+
+static const unsigned int BEAT_LINE_COL = IM_COL32(255, 200, 90, 255);	// 独白の色(他の独白と同じ)
+
+bool SceneForge::FirstBeatsOn() const
+{
+	return m_state == GAME_PLAY && m_difficulty == Difficulty::Apprentice && m_courseIdx < 0;
+}
+
+float SceneForge::BeatMetric(FirstBeat b) const
+{
+	switch (b)
+	{
+	case FirstBeat::Grind:
+	{
+		int done = 0;	// 両面の研ぎ上がったセルの数(1つ増えたら解ける)
+		for (int s = 0; s < ForgingSim::NSIDES; ++s)
+			for (int i = 0; i < ForgingSim::NL; ++i)
+				if (m_forging.EdgeCellDoneOf(s, i)) ++done;
+		return (float)done;
+	}
+	case FirstBeat::Temper:
+	{
+		float most = 0.0f;	// 一番進んだセルの色の位置。BEAT_TEMPER_DONE を越えたら「色が変わり始めた」
+		for (int i = 0; i < ForgingSim::NL; ++i) most = fmaxf(most, m_temperCell[i]);
+		return most >= BEAT_TEMPER_DONE ? 1.0f : 0.0f;
+	}
+	default:
+		return LessonMetric(FIRST_BEATS[(int)b].when);	// 熱 = 目指す温度に達した回数 / 叩く = 有効打 / 焼入れ = 水に入れた回数 / 斬る = 振った回数
+	}
+}
+
+//--- 照らす形 = ワールドの線分 a-b + 太さ(半径 m)。画面ではカプセル(両端が丸い帯)の穴になる。
+//    2026-12-14: 箱の8隅を投影して囲む楕円だと、金床の鉄の様にカメラの近くまで伸びる物で隅が画面の遥か外へ飛び、穴がずれた
+//    → 物の長手の線分を使い、カメラの手前で切る(ニアクリップ)。
+bool SceneForge::BeatSpotShape(FirstBeat b, XMFLOAT3& a, XMFLOAT3& e, float& radius)
+{
+	if (b == FirstBeat::Cut)
+	{
+		// 一番近い、まだ斬れていない藁人形: 柱の根元から胴の上まで
+		CameraBase* cam = GetObj<CameraBase>("Camera");
+		if (!cam) return false;
+		const XMFLOAT3 eye = cam->GetPos();
+		int best = -1; float bestD = 0.0f;
+		for (int i = 0; i < CUT_DUMMY_COUNT; ++i)
+		{
+			if (m_cutTargets[i].Severed()) continue;
+			XMFLOAT3 foot; XMStoreFloat3(&foot, XMVector3TransformCoord(XMVectorZero(), m_cutTargets[i].World()));
+			const float d = (foot.x - eye.x) * (foot.x - eye.x) + (foot.z - eye.z) * (foot.z - eye.z);
+			if (best < 0 || d < bestD) { best = i; bestD = d; }
+		}
+		if (best < 0) return false;
+		const XMMATRIX w = m_cutTargets[best].World();
+		XMStoreFloat3(&a, XMVector3TransformCoord(XMVectorZero(), w));
+		XMStoreFloat3(&e, XMVector3TransformCoord(XMVectorSet(0.0f, BEAT_DUMMY_HEIGHT, 0.0f, 1.0f), w));
+		radius = BEAT_DUMMY_RADIUS;
+		return true;
+	}
+	// 他は鉄(刃)そのもの: 長手の両端
+	XMVECTOR p0, p1; IronEnds(WeaponWorld(), p0, p1);
+	XMStoreFloat3(&a, p0); XMStoreFloat3(&e, p1);
+	radius = BEAT_IRON_RADIUS;
+	if (b == FirstBeat::Quench)	// 焼入れ: 水面の中心も入る太さにする
+	{
+		const XMVECTOR wc = XMVectorSet(m_waterPos[0], m_waterPos[1], m_waterPos[2], 1.0f);
+		const XMVECTOR ab = p1 - p0;
+		const float len2 = XMVectorGetX(XMVector3Dot(ab, ab));
+		const float t = (len2 > 1e-8f) ? fminf(fmaxf(XMVectorGetX(XMVector3Dot(wc - p0, ab)) / len2, 0.0f), 1.0f) : 0.0f;
+		radius = fmaxf(radius, XMVectorGetX(XMVector3Length(wc - (p0 + ab * t))));
+	}
+	return true;
+}
+
+void SceneForge::UpdateFirstBeats(float dt)
+{
+	bool showing = false;
+	if (!FirstBeatsOn()) m_beatActive = -1;
+	else if (m_beatActive < 0)
+	{
+		for (int i = 0; i < (int)FirstBeat::Count; ++i)
+		{
+			if (m_beatSeen[i] || !LessonActive(FIRST_BEATS[i].when)) continue;
+			m_beatActive = i;
+			m_beatBase   = BeatMetric((FirstBeat)i);
+			Say(FIRST_BEATS[i].line, BEAT_LINE_COL);
+			break;
+		}
+	}
+	else
+	{
+		const FirstBeatDef& d = FIRST_BEATS[m_beatActive];
+		if (BeatMetric(d.id) > m_beatBase) { m_beatSeen[m_beatActive] = true; m_beatActive = -1; }	// 動作を1回した = 解ける
+		else if (LessonActive(d.when))
+		{
+			showing = true; m_beatSpot = m_beatActive;
+			// 解けるまで独白を残す(他の独白に替わって消えたら、もう一度言う)
+			if (strcmp(m_popupText, d.line) == 0 && !m_popupIsJudge) m_popupLife = fmaxf(m_popupLife, POPUP_LIFE);
+			else if (m_popupLife <= 0.0f) Say(d.line, BEAT_LINE_COL);
+		}
+		// 状況が外れた(工位を離れた等)= 暗幕は消すが、一拍は済んでいない(次にその状況になったらまた暗くなる)
+	}
+	const float step = (BEAT_FADE_SEC > 0.0f) ? dt / BEAT_FADE_SEC : 1.0f;
+	m_beatDim = showing ? fminf(1.0f, m_beatDim + step) : fmaxf(0.0f, m_beatDim - step);
+}
+
+//--- 暗幕(穴あき)。穴 = 照らす線分の周りのカプセル(内 = 透明、縁でぼかし、外 = 暗い)。外側は画面を覆う遠くまで伸ばす。
+void SceneForge::DrawFirstBeatDim()
+{
+	if (m_beatDim <= 0.0f || m_beatSpot < 0) return;
+	CameraBase* cam = GetObj<CameraBase>("Camera");
+	if (!cam) return;
+	XMFLOAT3 wa, wb; float wr = 0.0f;
+	if (!BeatSpotShape((FirstBeat)m_beatSpot, wa, wb, wr)) return;
+
+	// ビュー空間で、カメラの手前(BEAT_NEAR_Z より近い所)を切り落とす(CPU 側の投影は転置しない行列)
+	XMFLOAT4X4 v4 = cam->GetView(false), p4 = cam->GetProj(false);
+	const XMMATRIX view = XMLoadFloat4x4(&v4), proj = XMLoadFloat4x4(&p4);
+	XMVECTOR va = XMVector3TransformCoord(XMLoadFloat3(&wa), view), vb = XMVector3TransformCoord(XMLoadFloat3(&wb), view);
+	const float za = XMVectorGetZ(va), zb = XMVectorGetZ(vb);
+	if (za < BEAT_NEAR_Z && zb < BEAT_NEAR_Z) return;	// 全部カメラの後ろ = 暗くしない(何も見えない画面にしない)
+	if (za < BEAT_NEAR_Z) va = XMVectorLerp(va, vb, (BEAT_NEAR_Z - za) / (zb - za));
+	if (zb < BEAT_NEAR_Z) vb = XMVectorLerp(vb, va, (BEAT_NEAR_Z - zb) / (za - zb));
+
+	const ImVec2 disp = ImGui::GetIO().DisplaySize;
+	auto toScreen = [&](FXMVECTOR v) {
+		const XMVECTOR c = XMVector4Transform(XMVectorSetW(v, 1.0f), proj);
+		const float w = XMVectorGetW(c);
+		return ImVec2((XMVectorGetX(c) / w * 0.5f + 0.5f) * disp.x, (-XMVectorGetY(c) / w * 0.5f + 0.5f) * disp.y);
+	};
+	const ImVec2 A = toScreen(va), B = toScreen(vb);
+	// 画面での太さ: 近い方の端で測る(手前ほど太く映る)。小さすぎ/大きすぎない様に収める
+	const float zNear = fminf(XMVectorGetZ(va), XMVectorGetZ(vb));
+	const float rPx = fminf(fmaxf(wr * XMVectorGetY(proj.r[1]) / zNear * 0.5f * disp.y, disp.y * BEAT_SPOT_MIN_RATIO), disp.y * BEAT_SPOT_MAX_RATIO);
+
+	float dx = B.x - A.x, dy = B.y - A.y;
+	const float len = sqrtf(dx * dx + dy * dy);
+	if (len > 1e-3f) { dx /= len; dy /= len; } else { dx = 1.0f; dy = 0.0f; }	// 点に潰れた = 円
+	const float nx = -dy, ny = dx;	// 線分に垂直
+	const ImVec2 mid((A.x + B.x) * 0.5f, (A.y + B.y) * 0.5f);
+	const float rFar = (disp.x + disp.y) * 2.0f + len;	// 穴が画面のどこにあっても画面全体を覆う
+
+	const int   a     = (int)(255 * BEAT_DIM_ALPHA * m_beatDim);
+	const ImU32 clear = IM_COL32(0, 0, 0, 0), dark = IM_COL32(0, 0, 0, a);
+	const int   H     = BEAT_SPOT_SEGMENTS / 2;	// 半円1つの点の数
+	const int   N     = H * 2;
+	const float f     = 1.0f + BEAT_SPOT_FEATHER;
+	ImDrawList* dl = HudDrawList();
+	const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+	dl->PrimReserve(N * 12, N * 3);
+	const unsigned int base = dl->_VtxCurrentIdx;
+	for (int i = 0; i < N; ++i)	// 1つの向きに3つの点: 穴の縁(透明) / ぼかしの外(暗い) / 遠く(暗い)
+	{
+		const bool  atB = i < H;	// 前半 = B の端の半円 / 後半 = A の端の半円
+		const int   k   = atB ? i : i - H;
+		const float t   = -XM_PIDIV2 + XM_PI * k / (H - 1) + (atB ? 0.0f : XM_PI);
+		const float ux  = dx * cosf(t) + nx * sinf(t), uy = dy * cosf(t) + ny * sinf(t);
+		const ImVec2 c  = atB ? B : A;
+		const ImVec2 edge(c.x + ux * rPx, c.y + uy * rPx);
+		float fx = edge.x - mid.x, fy = edge.y - mid.y;	// 遠くの点 = 真ん中から縁の向きへ(カプセルは真ん中から見て星形=帯が交差しない)
+		const float fl = sqrtf(fx * fx + fy * fy); fx /= fl; fy /= fl;
+		dl->PrimWriteVtx(edge, uv, clear);
+		dl->PrimWriteVtx(ImVec2(c.x + ux * rPx * f, c.y + uy * rPx * f), uv, dark);
+		dl->PrimWriteVtx(ImVec2(mid.x + fx * rFar, mid.y + fy * rFar), uv, dark);
+	}
+	for (int i = 0; i < N; ++i)
+	{
+		const unsigned int j = (unsigned int)((i + 1) % N);
+		const unsigned int a0 = base + i * 3, b0 = base + j * 3;
+		for (int ring = 0; ring < 2; ++ring)	// 0 = ぼかしの帯 / 1 = 外の暗い所
+		{
+			const unsigned int in0 = a0 + ring, in1 = b0 + ring, out0 = in0 + 1, out1 = in1 + 1;
+			dl->PrimWriteIdx((ImDrawIdx)in0); dl->PrimWriteIdx((ImDrawIdx)out0); dl->PrimWriteIdx((ImDrawIdx)out1);
+			dl->PrimWriteIdx((ImDrawIdx)in0); dl->PrimWriteIdx((ImDrawIdx)out1); dl->PrimWriteIdx((ImDrawIdx)in1);
+		}
 	}
 }

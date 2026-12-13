@@ -557,6 +557,8 @@ void SceneForge::ResetRunState()
 	m_resultTime = 0.0f; m_resultLinesWritten = 0; m_resultGlintPlayed = false; m_resultTitleLanded = false; m_resultHilt = false;	// 結算の演出
 	for (LessonState& l : m_lessons) l = LessonState{};		// 操作の案内は毎回最初から(新しい人が遊ぶ)
 	m_lessonShown = -1; m_lessonShownRescue = false; m_lessonLearnedAt = -1000.0f;
+	for (bool& s : m_beatSeen) s = false;	// 初めての一拍もこの回の最初から
+	m_beatActive = -1; m_beatSpot = -1; m_beatBase = 0.0f; m_beatDim = 0.0f;
 	m_aimTravel = 0.0f; m_lastAimRail = -1.0f; m_validStrikes = 0; m_bellowsHeldSec = 0.0f; m_flipCount = 0;	// 案内の「できた」量
 	m_leaveCount = 0; m_gripCount = 0; m_putCount = 0; m_reachCount = 0; m_heatReadyCount = 0;
 	m_prevFocusGoal = false; m_prevHeatReady = false;
@@ -761,6 +763,7 @@ void SceneForge::ReturnToTitle(bool openCourses)
 			m_courseRequest    = -1;
 		}
 		Audio::Stop((Audio::SoundId)m_playBgm);
+		Audio::Stop(Audio::BGM_RESULT);	// 結算の後の自由な試し切りから戻った時は結果BGMが鳴っている(2026-12-14: タイトルBGMと重なっていた)
 		Audio::PlayLoop(Audio::BGM_TITLE, TITLE_BGM_VOLUME);
 	});
 }
@@ -821,6 +824,7 @@ void SceneForge::UpdateProgressReset(float tick)
 	ResetCourseProgress();
 	m_modeSelectOpen   = false;
 	m_courseSelectOpen = false;
+	m_diffSelectOpen   = false;
 }
 
 //--- 今実行中の工程設定(HUD の指示文表示などが読む)。範囲外は端にクランプ。
@@ -983,7 +987,7 @@ void SceneForge::UpdateTitle(float tick)
 	if (m_introPhase != IntroPhase::None || m_fade.IsBusy()) return;
 
 	// 左下の時刻: ← → (十字キー) か ◀ ▶ のクリック。メニューを開いている間は上下左右をメニューが使う
-	if (!m_modeSelectOpen && !m_courseSelectOpen)
+	if (!TitleMenuOpen())
 	{
 		int step = m_titleTimeStep;
 		if (InputActions::Pressed(Action::MenuLeft))  step = -1;
@@ -1019,12 +1023,38 @@ void SceneForge::UpdateTitle(float tick)
 		return;
 	}
 
+	// 難しさの一覧(モード選択で「ゲームを始める」を選んだ後)。行 = Difficulty の並び、最後の行 = 戻る(モード選択へ)
+	if (m_diffSelectOpen)
+	{
+		const int N = DIFFICULTY_COUNT + 1;
+		if (InputActions::Pressed(Action::Back)) m_diffRequest = DIFFICULTY_COUNT;	// ESC / B = 戻る
+		if (InputActions::Pressed(Action::MenuUp))   m_diffSel = (m_diffSel + N - 1) % N;
+		if (InputActions::Pressed(Action::MenuDown)) m_diffSel = (m_diffSel + 1) % N;
+		if (InputActions::Pressed(Action::Confirm)) m_diffRequest = m_diffSel;
+		if (m_diffRequest < 0) return;
+		const int req = m_diffRequest;
+		m_diffRequest    = -1;
+		m_diffSelectOpen = false;
+		if (req >= DIFFICULTY_COUNT)	// 戻る
+		{
+			Audio::Play(Audio::SE_UI_BACK, UI_BACK_VOLUME);
+			m_modeSelectOpen = true; m_modeSel = (int)ModeItem::Start; m_modeRequest = -1;	// 戻った所 = 開いた項目(ゲームを始める)
+			return;
+		}
+		Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
+		m_difficulty = (Difficulty)req;
+		m_tutorial   = (m_difficulty == Difficulty::Apprentice);	// 見習い = チュートリアルの課を順に出しながら(旧「ガイド付き」)/ 職人 = 救急だけ / マイスター = 課なし(LessonsAllowed)
+		m_courseIdx  = -1;	// 難しさの3つ = 最初から最後まで一通り
+		BeginIntro();	// 画面が黒くなる裏で開始(Title.cpp)
+		return;
+	}
+
 	if (!m_modeSelectOpen)
 	{
 		if (InputActions::Pressed(Action::Confirm))
 		{
 			Audio::Play(Audio::SE_UI_CONFIRM, UI_CONFIRM_VOLUME);
-			m_modeSelectOpen = true; m_modeSel = (int)ModeItem::Apprentice; m_modeRequest = -1;
+			m_modeSelectOpen = true; m_modeSel = (int)ModeItem::Start; m_modeRequest = -1;
 		}
 		return;	// 開いたフレームは決定を読まない(同じ SPACE で即決定しない様に)
 	}
@@ -1047,24 +1077,20 @@ void SceneForge::UpdateTitle(float tick)
 		m_modeRequest = -1;
 		return;
 	}
-	const bool tutorial   = (m_modeRequest == (int)ModeItem::Tutorial);
-	const bool apprentice = (m_modeRequest == (int)ModeItem::Apprentice);
-	// 難しさ: チュートリアルは見習いの規則(はじめての人向け)
-	m_difficulty = (m_modeRequest == (int)ModeItem::Meister)   ? Difficulty::Meister
-	             : (m_modeRequest == (int)ModeItem::Craftsman) ? Difficulty::Craftsman
-	                                                           : Difficulty::Apprentice;
+	const bool tutorial = (m_modeRequest == (int)ModeItem::Tutorial);
 	m_modeSelectOpen = false;
 	m_modeRequest    = -1;
-	if (tutorial)	// チュートリアル = まず課程の一覧を開く(選んだ課程から始まる)
+	if (tutorial)	// チュートリアル = まず課程の一覧を開く(選んだ課程から始まる)。難しさはそこで見習いの規則に決まる
 	{
 		m_courseSelectOpen = true;
 		m_courseSel        = 0;
 		m_courseRequest    = -1;
 		return;
 	}
-	m_tutorial   = apprentice;	// 見習い = チュートリアルの課を順に出しながら(旧「ガイド付き」)/ 職人 = 救急だけ / マイスター = 課なし(LessonsAllowed)
-	m_courseIdx  = -1;	// 難しさの3つ = 最初から最後まで一通り
-	BeginIntro();	// 画面が黒くなる裏で開始(Title.cpp)
+	// ゲームを始める = 難しさの一覧を開く。最初に選んでいる行 = 見習い(旧モード選択で一番上=最初に選ばれていた物と同じ)
+	m_diffSelectOpen = true;
+	m_diffSel        = (int)Difficulty::Apprentice;
+	m_diffRequest    = -1;
 }
 
 //--- 鎚の横位置を平滑追従: 準心が格子単位で跳ぶのを Lerp::Damp で滑らかに。
@@ -2256,6 +2282,7 @@ void SceneForge::UpdateMenuSounds()
 {
 	const int* sel = m_paused           ? (m_optionsOpen ? &m_optionsSel : &m_pauseSel)
 	               : m_courseSelectOpen ? &m_courseSel
+	               : m_diffSelectOpen   ? &m_diffSel
 	               : m_modeSelectOpen   ? &m_modeSel : nullptr;
 	if (sel && sel == m_menuSoundOf && *sel != m_menuSoundSel) Audio::Play(Audio::SE_UI_MOVE, UI_MOVE_VOLUME);
 	m_menuSoundOf  = sel;
@@ -2501,6 +2528,7 @@ void SceneForge::Update(float tick)
 		UpdateTypewriterVoice();	// 文字送りの話し音(独白・一言の目標)
 		UpdateStationHighlight(tick);	// 次に向かう工位を光らせる濃さ(行き先は UpdateGuide が決めた物)
 		UpdateLessons(tick);	// 操作の案内(チュートリアル / 救急)を進める(Tutorial.cpp)
+		UpdateFirstBeats(tick);	// 見習い: 工程ごとの初めての一拍(暗幕+独白。Tutorial.cpp)
 		UpdateSeqBreath(tick);	// 拍子表の再生中だけカメラに呼吸を乗せる重み(Sequence.cpp)
 		UpdateCarryAvoid(tick);	// 手の鉄が道具/壁に入らない様に起こす(Carry.cpp)。運んでいない時は 0 へ戻る
 

@@ -34,6 +34,7 @@ void SceneForge::ResetTitleStage()
 	m_bgmCrossTime = -1.0f;	// 途中で戻っても続きの音量を書き込まない
 	m_modeSelectOpen = false;	// タイトルに戻った時はモード選択を閉じた状態から(SPACE でまた開く)
 	m_courseSelectOpen = false;	// 課程の一覧も閉じる(課程を終えて戻る時は ReturnToTitle が開き直す)
+	m_diffSelectOpen = false;	// 難しさの一覧も閉じる
 }
 
 //--- 導入(2026-12-03 ユーザー: カメラが標題→金床へ飛ぶ運鏡をやめ、鏡頭の切り替えと同じ「画面が黒くなる」過場にする。

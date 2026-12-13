@@ -1076,6 +1076,7 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "swordwind %.5f %.5f %.5f %.5f %.5f\n", m_windHand.x, m_windHand.y, m_windHand.z, m_windDeg, m_hiltSeat);	// 振りかぶり(手の位置, 刃の角度) + 柄の差し込み(2026-10-29)
 	fprintf(fp, "grindspread %.5f\n", m_forging.grindSpread);	// 研ぎが当たった所から広がる幅(2026-10-26)
 	fprintf(fp, "grindauto %.5f\n", m_grindAutoFinish);	// この割合まで研いだら残りは自動で仕上がる(2026-11-21)
+	fprintf(fp, "grindlook2 %.5f %.5f %.5f %.5f %.5f %.5f\n", m_grindUngroundTint, m_grindUngroundRough, m_grindPolishRough, m_grindThick, m_grindWave, m_grindTipRound);	// 研ぎの見た目(2026-12-13)
 
 	fclose(fp);
 }
@@ -1138,6 +1139,7 @@ void SceneForge::TuningRefs(std::vector<float*>& out)
 		&m_holdHand.x, &m_holdHand.y, &m_holdHand.z, &m_holdDir.x, &m_holdDir.y, &m_holdDir.z, &m_holdRollDeg,
 		&m_windHand.x, &m_windHand.y, &m_windHand.z, &m_windDeg, &m_hiltSeat,
 		&m_forging.grindSpread, &m_grindAutoFinish,
+		&m_grindUngroundTint, &m_grindUngroundRough, &m_grindPolishRough, &m_grindThick, &m_grindWave, &m_grindTipRound,
 	};
 	out.assign(r, r + _countof(r));
 }
@@ -1275,6 +1277,7 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "swordwind")  == 0) sscanf_s(v, "%f %f %f %f %f", &m_windHand.x, &m_windHand.y, &m_windHand.z, &m_windDeg, &m_hiltSeat);
 		else if (strcmp(key, "grindspread") == 0) sscanf_s(v, "%f", &m_forging.grindSpread);
 		else if (strcmp(key, "grindauto")   == 0) sscanf_s(v, "%f", &m_grindAutoFinish);
+		else if (strcmp(key, "grindlook2")  == 0) sscanf_s(v, "%f %f %f %f %f %f", &m_grindUngroundTint, &m_grindUngroundRough, &m_grindPolishRough, &m_grindThick, &m_grindWave, &m_grindTipRound);
 	}
 	fclose(fp);
 }

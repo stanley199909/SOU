@@ -79,6 +79,9 @@
 - Poly Haven (CC0): 岩壁テクスチャ
 - Kenney (CC0): 操作キーのアイコン
 - Kenney "UI Pack" (CC0, www.kenney.nl): メニューの矢印(arrow_decorative。選んでいる項目の印 / 左右の切り替え / 行き先の目印)、白い対話框(input_square。主人公の独白)。色はゲーム内で付ける(2026-12-10)
+- game-icons.net (CC BY 3.0, https://creativecommons.org/licenses/by/3.0/): 難しさの選択の鎚の剪影 (Assets/UI/Difficulty/gi_*.png。2026-12-13)
+  見習い = "Flat hammer" by Lorc (https://lorcblog.blogspot.com) / 職人 = "3D hammer" by Delapouite / マイスター = "Thor hammer" by Delapouite
+  出典: https://game-icons.net 。白・透明背景で書き出し、ゲーム内でインクの色を掛けて描く
 - Dragon Studio (Pixabay): 試し切りで藁人形を斬り落とす音 (Assets/Sound/SE/cut_sever.wav。2026-12-08)
 - SE: Conte de Fées / こんとどぅふぇ (https://conte-de-fees.com/。商用可・クレジット任意・音源ファイルの再配布禁止): 文字送りの話し音 = Video Editing「Narration phrase break」ve20261115_narration_clause_01 (Assets/Sound/SE/ui_text_blip.wav。先頭 0.09 秒に切り出し・モノラル化・音量正規化・フェード。2026-12-10)
   "Sword Slice" (pixabay sound id 393847) / "Sword Slice 2" (393845) / "Violent Sword Slice" (393839)  https://pixabay.com/users/dragon-studio-38165424/

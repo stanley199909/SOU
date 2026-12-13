@@ -839,14 +839,37 @@ void SceneForge::DrawTitleUI()
 		return;
 	}
 	// 開始プロンプトは緩やかに明滅させて「操作可能」を伝える
-	if (m_modeSelectOpen)
+	// 難しさの一覧(鍛冶の身分)。行 = Difficulty の並び + 戻る。
+	//   左の絵 = 身分ごとの鎚の剪影(game-icons.net, CC BY 3.0)。小さな手鎚 → 角の鎚 → 大鎚 = 鎚の大きさが身分。
+	//   色だけに頼らない(カラーユニバーサルデザイン): 形と大きさで違いが分かる。
+	if (m_diffSelectOpen)
 	{
-		// 並びは ModeItem と同じ: 難しさ(鍛冶の身分)3つ → チュートリアル → 終了
-		static const char* LABELS[(int)ModeItem::Count] = { (const char*)u8"見習い", (const char*)u8"職人", (const char*)u8"マイスター",
-		                                                    (const char*)u8"チュートリアル", (const char*)u8"ゲームを終了する" };
-		static const char* DESCS[(int)ModeItem::Count]  = { (const char*)u8"はじめての方へ。遊びながら操作を教わる。冷たい鉄を叩いても失敗にならない",
+		static const char* LABELS[DIFFICULTY_COUNT + 1] = { (const char*)u8"見習い", (const char*)u8"職人", (const char*)u8"マイスター", (const char*)u8"戻る" };
+		static const char* DESCS[DIFFICULTY_COUNT + 1]  = { (const char*)u8"はじめての方へ。遊びながら操作を教わる。冷たい鉄を叩いても失敗にならない",
 		                                                    (const char*)u8"案内は最小限。冷たい鉄を叩くと出来栄えが下がる",
 		                                                    (const char*)u8"温度ゲージなし。鉄の色で温度を読む",
+		                                                    (const char*)u8"モードの選択へ戻る" };
+		static const char* ICONS[DIFFICULTY_COUNT + 1] = {
+			"Assets/UI/Difficulty/gi_flat_hammer.png",	// 見習い = 細い手鎚(Lorc "Flat hammer")
+			"Assets/UI/Difficulty/gi_3d_hammer.png",	// 職人   = 角の鎚(Delapouite "3D hammer")
+			"Assets/UI/Difficulty/gi_thor_hammer.png",	// マイスター = 大鎚(Delapouite "Thor hammer")
+			nullptr,									// 戻る = 絵なし
+		};
+		// 絵の大きさ = 身分(鎚が大きいほど上の身分)。剪影はどれも枠いっぱいに描かれているので、大きさの差は描く時に付ける
+		static const float ICON_SCALES[DIFFICULTY_COUNT + 1] = { 0.70f, 0.85f, 1.0f, 1.0f };
+		const float PANEL_CENTER_Y = 0.70f;
+		const int clicked = DrawChoicePanel((const char*)u8"難しさを選ぶ", LABELS, DIFFICULTY_COUNT + 1, m_diffSel,
+		                                    TitlePanelCenterY(DIFFICULTY_COUNT + 1, PANEL_CENTER_Y), false, nullptr, ICONS, ICON_SCALES);
+		if (clicked >= 0) m_diffRequest = clicked;	// 実行は UpdateTitle
+		DrawTextOnStrip(m_uiStrip.get(), DESCS[m_diffSel], TITLE_DESC_Y, DebugUI::FontJP()->FontSize * TITLE_DESC_SCALE, DebugUI::FontJP(), 1.0f);
+		DrawMenuButtonGuide();
+		return;
+	}
+	if (m_modeSelectOpen)
+	{
+		// 並びは ModeItem と同じ: ゲームを始める(→ 難しさの一覧)→ チュートリアル → 終了
+		static const char* LABELS[(int)ModeItem::Count] = { (const char*)u8"ゲームを始める", (const char*)u8"チュートリアル", (const char*)u8"ゲームを終了する" };
+		static const char* DESCS[(int)ModeItem::Count]  = { (const char*)u8"鍛冶の身分（難しさ）を選んで、最初から最後まで一本を鍛える",
 		                                                    (const char*)u8"工程を一つずつ選んで、操作を順に覚える",
 		                                                    (const char*)u8"ゲームを閉じます" };
 		const float PANEL_CENTER_Y = 0.70f;
@@ -928,6 +951,7 @@ void SceneForge::DrawPlayUI()
 
 	ImFont* jp = DebugUI::FontJP();	// 指引 UI の日本語(游明朝)
 
+	DrawFirstBeatDim();	// 見習いの初めての一拍: 見る物以外を暗く(HUD の一番下=文字は暗くならない。Tutorial.cpp)
 	DrawCutLine();	// 試し切りで集中している間: 準心を通る刃の線(角度の見本。TestCut.cpp)
 	// 自由な試し切り(室内の結算の後): 温度・工程・案内は出さない(工程は終わった。下の列の操作ガイドだけ)
 	const bool resultHere = m_resultAtCut;
@@ -1985,7 +2009,8 @@ void SceneForge::DrawResultUI()
 //    項目はマウスのホバーで選び、クリックで決定(戻り値)。実行は呼び出し側の Update=描画の途中で状態を変えない。寸法は画面比。
 //    ホバーで選ぶのは「マウスが動いたフレーム」だけ: 止まっている光標が項目の上にあるだけで毎フレーム選び直すと、
 //    手柄/キーボードで上下に動かしても次のフレームで光標の下へ戻され、操作できなかった(2026-10-14)。
-int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int n, int& sel, float centerY, bool dimBack, const int* marks)
+int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int n, int& sel, float centerY, bool dimBack, const int* marks,
+                                const char* const* icons, const float* iconScales)
 {
 	ImVec2 disp = ImGui::GetIO().DisplaySize;
 	ImDrawList* dl = HudDrawList();
@@ -2007,6 +2032,10 @@ int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int
 	const float CHECK_R_RATIO = 0.016f;							// 右端の ○ の半径(画面高さ比)
 	const float CHECK_X_INSET = 1.4f;							// ○ の中心をパネルの右端からどれだけ内へ(隅の大きさ比)
 	const float CHECK_LINE_W  = 2.5f;							// ○ と ✓ の線の太さ(px)
+	// 項目の左の絵(難しさの鎚)。絵のある一覧は「絵の列 + 左揃えの文字」の表にする(2026-12-13 実機: 文字の幅で絵が左右にずれていた)
+	//   絵 = 白い剪影(game-icons.net)。文字と同じインクの色を掛けて描く=羊皮紙に墨で描いた絵に見える
+	const float  ICON_ROW_FRAC    = 1.0f;						// 絵の大きさ(行の高さ比)
+	const float  ICON_TEXT_GAP    = 0.30f;						// 絵と文字の間(行の高さ比)
 
 	if (dimBack) dl->AddRectFilled(ImVec2(0, 0), disp, DIM_COL);
 
@@ -2033,6 +2062,19 @@ int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int
 	const bool   mouseMoved = MouseMovedThisFrame();
 	const float  ipx   = disp.y * ITEM_RATIO;
 	ImFont* f = DebugUI::FontJPFor(ipx);
+	// 絵のある行は表にする: [絵の列][間][左揃えの文字]。その塊(一番長い文字で決まる幅)をパネルの中央に置く
+	const float iconSize = row * ICON_ROW_FRAC;
+	float iconColX = 0.0f, labelColX = 0.0f;	// 絵の中心の x / 文字の左端の x
+	if (icons)
+	{
+		float maxLabelW = 0.0f;
+		for (int i = 0; i < n; ++i)
+			if (icons[i]) maxLabelW = fmaxf(maxLabelW, f->CalcTextSizeA(ipx, FLT_MAX, 0.0f, labels[i]).x);
+		const float blockW = iconSize + row * ICON_TEXT_GAP + maxLabelW;
+		const float blockLeft = cx - blockW * 0.5f;
+		iconColX  = blockLeft + iconSize * 0.5f;
+		labelColX = blockLeft + iconSize + row * ICON_TEXT_GAP;
+	}
 	for (int i = 0; i < n; ++i, cy += row)
 	{
 		// 当たり判定 = パネルの幅いっぱい × 1行(文字の上だけでなく行のどこでも選べる)
@@ -2043,11 +2085,24 @@ int SceneForge::DrawChoicePanel(const char* head, const char* const* labels, int
 
 		const bool isSel = (i == sel);
 		const ImVec2 sz = f->CalcTextSizeA(ipx, FLT_MAX, 0.0f, labels[i]);
-		const float tx = cx - sz.x * 0.5f;
+		const bool hasIcon = icons && icons[i];
+		const float tx = hasIcon ? labelColX : cx - sz.x * 0.5f;	// 絵のある行 = 左揃え / それ以外 = 中央
 		dl->AddText(f, ipx, ImVec2(tx, cy), isSel ? INK_SEL : INK_ITEM, labels[i]);
+		float arrowRight = tx;	// 選択の矢印を置く所の右端(絵があれば絵の左)
+		if (hasIcon)
+		{
+			std::shared_ptr<Texture> tex = TextureCache::Get(icons[i]);
+			const ImVec2 c(iconColX, cy + ipx * 0.5f);	// 絵の中心(全行で同じ列。縦は文字の中央に揃える)
+			const float half = iconSize * (iconScales ? iconScales[i] : 1.0f) * 0.5f;	// 身分ごとの大きさ(列の中心は同じ。矢印は列の左端のまま=行ごとに揃う)
+			if (tex && tex->GetResource())
+				dl->AddImage((ImTextureID)tex->GetResource(), ImVec2(c.x - half, c.y - half),
+				             ImVec2(c.x + half, c.y + half), ImVec2(0, 0), ImVec2(1, 1),
+				             isSel ? INK_SEL : INK_ITEM);	// 文字と同じインク(選択中は朱)
+			arrowRight = c.x - iconSize * 0.5f;
+		}
 		if (isSel)
 		{
-			const float m = disp.y * MARK_RATIO, my = cy + ipx * 0.5f, mx = tx - m * (1.0f + MARK_GAP);
+			const float m = disp.y * MARK_RATIO, my = cy + ipx * 0.5f, mx = arrowRight - m * (1.0f + MARK_GAP);
 			DrawMenuArrow(dl, ImVec2(mx, my), m, true, INK_SEL);
 		}
 		// 右端の印: ○ = まだ / ○に✓ = 済(課程の一覧)
@@ -2672,7 +2727,7 @@ void SceneForge::DrawUI()
 		if (m_titleShotBlack > 0.0f)	// 鏡頭の切り替えの黒(Title.cpp UpdateTitleShot)。場面だけ暗くし、メニューやロゴはこの上に描く
 			HudDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, IM_COL32(0, 0, 0, (int)(255.0f * fminf(m_titleShotBlack, 1.0f))));
 		// 撮影モードではロゴと「PRESS START」を隠す(メニューを開いている時は操作に要るので出す)
-		if (m_shotMode == ShotMode::Normal || m_modeSelectOpen || m_courseSelectOpen) DrawTitleUI();
+		if (m_shotMode == ShotMode::Normal || TitleMenuOpen()) DrawTitleUI();
 		break;
 	case GAME_PLAY:
 		// タイトル→金床へカメラが移っている間は何も出さない(ロゴは既に消えている。映像だけを見せる)。
@@ -3010,6 +3065,12 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"片側を研ぐ時間（秒）", &m_forging.grindSecondsPerSide, 3.0f, 60.0f, "%.0f");
 	ImGui::SliderFloat((const char*)u8"研げる範囲（セル）", &m_forging.grindSpread, 0.3f, 4.0f, "%.2f");	// 砥石が当たった所から長手に広がる幅(小=当てた所だけ)
 	ImGui::SliderFloat((const char*)u8"研ぎの自動仕上げ（割合）", &m_grindAutoFinish, 0.5f, 1.0f, "%.2f");	// ここまで研いだら残りは根元から自動で仕上がる。1 = 自動仕上げなし
+	ImGui::SliderFloat((const char*)u8"研いでいない鋼の明るさ", &m_grindUngroundTint,  0.2f, 1.0f, "%.2f");	// 小 = 暗い = 研いだ所との差が大きい
+	ImGui::SliderFloat((const char*)u8"研いでいない鋼の粗さ",   &m_grindUngroundRough, 0.2f, 1.0f, "%.2f");	// 大 = 艶なし
+	ImGui::SliderFloat((const char*)u8"研いだ鋼の粗さ",         &m_grindPolishRough,   0.03f, 0.5f, "%.2f");	// 小 = 鏡に近い
+	ImGui::SliderFloat((const char*)u8"研ぐ前の厚み（倍）",       &m_grindThick,    1.0f, 4.0f, "%.2f");	// 砥石の上で、研いでいない所の厚み
+	ImGui::SliderFloat((const char*)u8"研ぐ前の厚みのうねり",     &m_grindWave,     0.0f, 0.5f, "%.2f");	// 0 = 平ら
+	ImGui::SliderFloat((const char*)u8"研ぐ前の切っ先の丸さ",     &m_grindTipRound, 0.0f, 0.9f, "%.2f");	// 0 = 尖ったまま
 	ImGui::SliderFloat((const char*)u8"研ぎの火花：奥へ", &m_grindSparkOff.x, -0.4f, 0.4f, "%.3f m");	// 砥石と刃の接点からのずれ
 	ImGui::SliderFloat((const char*)u8"研ぎの火花：横へ", &m_grindSparkOff.y, -0.4f, 0.4f, "%.3f m");
 	ImGui::SliderFloat((const char*)u8"研ぎの火花：上へ", &m_grindSparkOff.z, -0.4f, 0.4f, "%.3f m");
