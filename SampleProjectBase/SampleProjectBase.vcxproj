@@ -206,6 +206,7 @@
     <ClCompile Include="Physics\RigidBody.cpp" />
     <ClCompile Include="SceneForge\CutTarget.cpp" />
     <ClCompile Include="SceneForge\TestCut.cpp" />
+    <ClCompile Include="SceneForge\StrikeLightning.cpp" />
     <ClCompile Include="SceneForge\ResultStage.cpp" />
     <ClCompile Include="StateMachine\StateMachine.cpp" />
     <ClCompile Include="StateMachine\StateBase.cpp" />
@@ -417,6 +418,10 @@
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="Shaders\PS_Glint.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\PS_Lightning.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
     </FxCompile>

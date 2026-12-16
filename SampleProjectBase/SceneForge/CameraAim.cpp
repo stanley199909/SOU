@@ -118,6 +118,13 @@ void SceneForge::ApplyCamera()
 
 	// 機位は全量、注視点は m_camLookNoise 倍(=視線は概ね工件に残しつつ少しだけ飄る)。冲撃dyは framing。
 	const float LN = m_camLookNoise;
+	// PERFECT の横揺れ: カメラの右方向へ(機位と注視点を同じだけ = framing だけ揺れる)
+	{
+		const float sx = ShakeOffsetX();
+		const XMVECTOR right = XMVector3Normalize(XMVector3Cross(XMVectorSet(0, 1, 0, 0), XMLoadFloat3(&lf) - XMLoadFloat3(&eye)));
+		XMFLOAT3 r; XMStoreFloat3(&r, right * sx);
+		eye.x += r.x; eye.z += r.z; lf.x += r.x; lf.z += r.z;
+	}
 	cam->SetPos (XMFLOAT3(eye.x + ox, eye.y + oy + dy, eye.z + oz));
 	cam->SetLook(XMFLOAT3(lf.x + ox * LN,   lf.y + oy * LN + dy,   lf.z + oz * LN));
 	cam->SetUp  (XMFLOAT3(0.0f, 1.0f, 0.0f));
@@ -732,6 +739,12 @@ void SceneForge::StationView(Station s, XMFLOAT3& eye, XMFLOAT3& target)
 	target = XMFLOAT3(base.x, base.y + m_stationLookLift, base.z);
 }
 
+
+//--- PERFECT の横揺れ。縦(ShakeOffsetY)と同じ減衰振動だが速さを変える(縦横の振れが揃うと斜めの一本線に見える)。
+float SceneForge::ShakeOffsetX() const
+{
+	return (m_shakeSide > 0.0f) ? CAM_SHAKE_SIDE_AMP * m_shakeSide * sinf(m_shakeSide * SHAKE_SIDE_OSC_FREQ) : 0.0f;
+}
 //--- 衝撃の縦揺れ(打撃 / 淬火の入水)。m_shake(~0.9→0へ減衰)を振幅に、その値自身で位相を回す減衰振動。
 //    SHAKE_OSC_FREQ = 減衰振動の速さ(大=細かく振れて速く収まる)。
 float SceneForge::ShakeOffsetY() const
@@ -1055,6 +1068,11 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "grindspark %.5f %.5f %.5f\n", m_grindSparkOff.x, m_grindSparkOff.y, m_grindSparkOff.z);
 	fprintf(fp, "cutwound %.5f %.5f %.5f\n", m_cutParams.woundOpen, m_cutStuckSec, m_cutPullSec);	// 傷の開き(rad), 刃が止まる秒, 引き抜く秒
 	fprintf(fp, "cuthitstop %.5f %.5f\n", m_cutHitstopCut, m_cutHitstopStuck);	// ヒットストップ(秒): 斬り抜けた時, 止まった時
+	fprintf(fp, "cutfeel %.5f %.5f %.5f %.5f\n", m_cutFeel[0], m_cutFeel[1], m_cutFeel[2], m_cutFeel[3]);	// 試し切りの手応えの倍率: S / A / B / C(2026-12-16)
+	for (int t = 0; t < TIER_COUNT; ++t)	// 打撃の手応え(2026-12-16): 段 揺れ 震動 火花 音量
+		fprintf(fp, "strikefeel %d %.5f %.5f %.5f %.5f\n", t, m_strikeFeel[t].shake, m_strikeFeel[t].rumble, m_strikeFeel[t].sparks, m_strikeFeel[t].volume);
+	fprintf(fp, "perfectfx %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", m_perfectHitstop, m_boltLife, m_boltCrawlSec, m_boltWidth, m_boltIntensity, m_perfectSideShake, m_boltVolume);	// PERFECT: ヒットストップ秒 / 雷の秒 / 這う秒 / 太さ m / 明るさ
+	fprintf(fp, "coldstun2 %.5f %.5f %.5f %.5f %.5f %.5f\n", m_coldStunSec, m_coldStunKick, m_coldStunThrow, m_coldStunBack, m_coldStunRaise, m_coldStunSide);	// 冷打の弾かれ: 秒 / 跳ね返り倍 / 放り上げ rad / 手前 m / 持ち上げ m / 横揺れ
 	fprintf(fp, "dwarf %.5f\n", m_dwarfYaw);
 	fprintf(fp, "dwarfPose %.5f %.5f %.5f\n", m_titleTempo, m_titleFitWindow, m_fpArmSize);
 	fprintf(fp, "dwarfTools %.5f %.5f %.5f %.5f %.5f\n", m_dwarfHammerRoll, m_dwarfTongsOff[0], m_dwarfTongsOff[1], m_dwarfTongsOff[2], m_dwarfTitleYaw);	// タイトルの鎚の向き(rad), 火钳の左腿の点(m), 鉄を避けて回る角(rad)
@@ -1140,6 +1158,12 @@ void SceneForge::TuningRefs(std::vector<float*>& out)
 		&m_windHand.x, &m_windHand.y, &m_windHand.z, &m_windDeg, &m_hiltSeat,
 		&m_forging.grindSpread, &m_grindAutoFinish,
 		&m_grindUngroundTint, &m_grindUngroundRough, &m_grindPolishRough, &m_grindThick, &m_grindWave, &m_grindTipRound,
+		&m_cutFeel[0], &m_cutFeel[1], &m_cutFeel[2], &m_cutFeel[3],
+		&m_strikeFeel[0].shake, &m_strikeFeel[0].rumble, &m_strikeFeel[0].sparks, &m_strikeFeel[0].volume,
+		&m_strikeFeel[1].shake, &m_strikeFeel[1].rumble, &m_strikeFeel[1].sparks, &m_strikeFeel[1].volume,
+		&m_strikeFeel[2].shake, &m_strikeFeel[2].rumble, &m_strikeFeel[2].sparks, &m_strikeFeel[2].volume,
+		&m_perfectHitstop, &m_boltLife, &m_boltCrawlSec, &m_boltWidth, &m_boltIntensity, &m_perfectSideShake, &m_boltVolume,
+		&m_coldStunSec, &m_coldStunKick, &m_coldStunThrow, &m_coldStunBack, &m_coldStunRaise, &m_coldStunSide,
 	};
 	out.assign(r, r + _countof(r));
 }
@@ -1248,6 +1272,14 @@ void SceneForge::LoadTuning()
 		else if (strcmp(key, "grindspark") == 0) sscanf_s(v, "%f %f %f", &m_grindSparkOff.x, &m_grindSparkOff.y, &m_grindSparkOff.z);
 		else if (strcmp(key, "cutwound")   == 0) sscanf_s(v, "%f %f %f", &m_cutParams.woundOpen, &m_cutStuckSec, &m_cutPullSec);
 		else if (strcmp(key, "cuthitstop") == 0) sscanf_s(v, "%f %f", &m_cutHitstopCut, &m_cutHitstopStuck);
+		else if (strcmp(key, "cutfeel") == 0) sscanf_s(v, "%f %f %f %f", &m_cutFeel[0], &m_cutFeel[1], &m_cutFeel[2], &m_cutFeel[3]);
+		else if (strcmp(key, "strikefeel") == 0)
+		{
+			int t = -1; StrikeFeel f = {};
+			if (sscanf_s(v, "%d %f %f %f %f", &t, &f.shake, &f.rumble, &f.sparks, &f.volume) == 5 && t >= 0 && t < TIER_COUNT) m_strikeFeel[t] = f;
+		}
+		else if (strcmp(key, "perfectfx") == 0) sscanf_s(v, "%f %f %f %f %f %f %f", &m_perfectHitstop, &m_boltLife, &m_boltCrawlSec, &m_boltWidth, &m_boltIntensity, &m_perfectSideShake, &m_boltVolume);	// 6つ目(横揺れ)は 12-16 に追加。古い行は5つ = 既定のまま
+		else if (strcmp(key, "coldstun2") == 0) sscanf_s(v, "%f %f %f %f %f %f", &m_coldStunSec, &m_coldStunKick, &m_coldStunThrow, &m_coldStunBack, &m_coldStunRaise, &m_coldStunSide);
 		else if (strcmp(key, "cutfocus")   == 0) sscanf_s(v, "%f", &m_focusTimeScale);
 		else if (strcmp(key, "dwarf") == 0) sscanf_s(v, "%f", &m_dwarfYaw);
 		else if (strcmp(key, "dwarfresult") == 0) sscanf_s(v, "%f %f", &m_dwarfResultScreen[0], &m_dwarfResultScreen[1]);

@@ -45,7 +45,10 @@ namespace MeshSlicer
     // centre, metres) * scale.
     // The default (0, 0) x 1 = plain planar uv. A model textured from an atlas points the cap at the
     // part of the atlas that looks like its inside (straw, wood) with a small scale.
-    struct CapUv { DirectX::XMFLOAT2 center{ 0.0f, 0.0f }; float scale = 1.0f; };
+    // lift (m): the cap is moved this far out of its piece along the cut normal. A part WORN over another (armour over
+    //   straw) can still overlap it in places; its cap then lies on the other cap's plane = z-fighting. Lifting the
+    //   outer part's cap a millimetre makes it always win (the same idea as a depth bias / polygon offset).
+    struct CapUv { DirectX::XMFLOAT2 center{ 0.0f, 0.0f }; float scale = 1.0f; float lift = 0.0f; };
     bool Slice(const Mesh& in, const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal,
                Mesh& front, Mesh& back, const CapUv& capUv = CapUv());
 

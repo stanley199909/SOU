@@ -621,6 +621,8 @@ namespace Audio
 			"Assets/Sound/SE/door_close.wav",	// SE_DOOR_CLOSE
 			"Assets/Sound/SE/door_thud.wav",	// SE_DOOR_THUD
 			"Assets/Sound/SE/ui_text_blip.wav",	// SE_TEXT_BLIP(文字送りの話し音。無ければ無音)
+			"Assets/Sound/SE/forge_perfect_bolt.wav",	// SE_BOLT(PERFECT の雷。無ければ無音 = 合成音は作らない: 2026-12-16 ユーザー)
+			"Assets/Sound/SE/cut_focus_glint.wav",	// SE_CHARGE_READY(溜めが PERFECT に届いた。無ければ無音)
 			"Assets/Sound/BGM/bgm_title.wav",	// BGM_TITLE(工場環境音。無ければ無音)
 			"Assets/Sound/BGM/bgm_play_crusade.wav",		// BGM_PLAY(Kevin MacLeod "Crusade", CC BY 4.0。無ければ無音)
 			"Assets/Sound/BGM/bgm_play_five_armies.wav",	// BGM_PLAY_2(Kevin MacLeod "Five Armies", CC BY 4.0。無ければ無音)

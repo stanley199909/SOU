@@ -55,6 +55,8 @@ namespace Audio
 		SE_DOOR_CLOSE,	// 扉: 閉め始めた(軋み)
 		SE_DOOR_THUD,	// 扉: 閉まり切った時の「ドン」
 		SE_TEXT_BLIP,	// 文字送りの話し音(独白・案内の字が出る度の短い「ポッ」。2026-12-10)。素材が無ければ無音
+		SE_BOLT,	// PERFECT の打撃で鎚から刃へ走る雷の「バチバチッ」(2026-12-16)。Assets/Sound/SE/forge_perfect_bolt.wav があればそれ、無ければ無音(実録の素材を使う。合成音は作らない)
+		SE_CHARGE_READY,	// 溜めが PERFECT に届いた「キン」(2026-12-16。放せば PERFECT の合図)。実録の金属を軽く叩いた音(cut_focus_glint.wav と同じ素材)。無ければ無音
 		// ※BGM_* は必ず最後にまとめる(IsBgm が BGM_TITLE..BGM_RESULT の範囲で判定する)
 		BGM_TITLE,	// タイトル画面BGM(TITLE状態でループ)
 		BGM_PLAY,	// ゲーム中BGM その1(PLAY状態でループ)。2026-10-29: Kevin MacLeod "Crusade"

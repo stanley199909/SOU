@@ -2,6 +2,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <algorithm>
+#include <cfloat>
 
 using namespace DirectX;
 
@@ -176,6 +177,115 @@ namespace
             outTris.push_back(idx[0]); outTris.push_back(idx[i]); outTris.push_back(idx[i + 1]);
         }
     }
+
+    // ---- caps with holes (2026-12-16) ----
+    // A hollow part (the breastplate = a closed shell around the torso) cut through gives TWO loops, one inside
+    // the other: the cut face is a RING. Filling each loop on its own filled the hole too, right on top of the
+    // torso's cut face = two caps on one plane = z-fighting. So: loops nested an odd number of times are holes,
+    // and each hole is joined to the loop around it by a "bridge" (two coincident edges) into one simple polygon
+    // that ear clipping can handle. Search: "ear clipping with holes" / "polygon hole bridging" (Eberly).
+
+    float SignedArea2(const std::vector<XMFLOAT2>& p)   // shoelace formula: > 0 = counter-clockwise
+    {
+        float a = 0.0f;
+        for (size_t i = 0; i < p.size(); ++i) { const XMFLOAT2& s = p[i]; const XMFLOAT2& t = p[(i + 1) % p.size()]; a += s.x * t.y - t.x * s.y; }
+        return a;
+    }
+
+    bool PointInPolygon(const XMFLOAT2& q, const std::vector<XMFLOAT2>& p)   // even-odd rule (ray toward +x)
+    {
+        bool in = false;
+        for (size_t i = 0, j = p.size() - 1; i < p.size(); j = i++)
+            if ((p[i].y > q.y) != (p[j].y > q.y) && q.x < (p[j].x - p[i].x) * (q.y - p[i].y) / (p[j].y - p[i].y) + p[i].x)
+                in = !in;
+        return in;
+    }
+
+    // Proper crossing only: an edge that merely TOUCHES the bridge at its end (the bridge's own end point) is not a
+    // crossing -- the cross products there are 0, so each side must be strictly + or strictly -.
+    bool SegmentsCross(const XMFLOAT2& a, const XMFLOAT2& b, const XMFLOAT2& c, const XMFLOAT2& d)
+    {
+        const float d1 = Cross2(a, b, c), d2 = Cross2(a, b, d), d3 = Cross2(c, d, a), d4 = Cross2(c, d, b);
+        auto opposite = [](float s, float t) { return (s > AREA_EPS && t < -AREA_EPS) || (s < -AREA_EPS && t > AREA_EPS); };
+        return opposite(d1, d2) && opposite(d3, d4);
+    }
+
+    // One cap polygon: indices into the outline's points + their 2D positions on the plane.
+    struct CapPoly { std::vector<int> ids; std::vector<XMFLOAT2> pts; };
+
+    // Group the loops into outer boundaries with their holes, and bridge every hole into its boundary.
+    std::vector<CapPoly> BuildCapPolys(const std::vector<CapPoly>& loops)
+    {
+        const int n = (int)loops.size();
+        std::vector<int> depth(n, 0), parent(n, -1);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+                if (i != j && PointInPolygon(loops[i].pts[0], loops[j].pts))
+                {
+                    ++depth[i];
+                    // the tightest loop around it = the one around it with the smallest area
+                    if (parent[i] < 0 || fabsf(SignedArea2(loops[j].pts)) < fabsf(SignedArea2(loops[parent[i]].pts))) parent[i] = j;
+                }
+
+        std::vector<CapPoly> out;
+        for (int o = 0; o < n; ++o)
+        {
+            if (depth[o] % 2 != 0) continue;   // a hole: bridged into its boundary below
+            CapPoly poly = loops[o];
+            if (SignedArea2(poly.pts) < 0.0f) { std::reverse(poly.ids.begin(), poly.ids.end()); std::reverse(poly.pts.begin(), poly.pts.end()); }   // boundary CCW
+
+            std::vector<CapPoly> holes;
+            for (int h = 0; h < n; ++h)
+                if (parent[h] == o && depth[h] == depth[o] + 1)
+                {
+                    CapPoly hp = loops[h];
+                    if (SignedArea2(hp.pts) > 0.0f) { std::reverse(hp.ids.begin(), hp.ids.end()); std::reverse(hp.pts.begin(), hp.pts.end()); }   // holes CW
+                    holes.push_back(hp);
+                }
+            // rightmost hole first (each bridge then stays clear of the holes still waiting)
+            std::sort(holes.begin(), holes.end(), [](const CapPoly& a, const CapPoly& b) {
+                float ax = a.pts[0].x, bx = b.pts[0].x;
+                for (const XMFLOAT2& p : a.pts) ax = (std::max)(ax, p.x);
+                for (const XMFLOAT2& p : b.pts) bx = (std::max)(bx, p.x);
+                return ax > bx; });
+
+            for (size_t hi = 0; hi < holes.size(); ++hi)
+            {
+                const CapPoly& hole = holes[hi];
+                int m = 0;   // the hole's rightmost point
+                for (int k = 1; k < (int)hole.pts.size(); ++k) if (hole.pts[k].x > hole.pts[m].x) m = k;
+                const XMFLOAT2 M = hole.pts[m];
+                // the nearest boundary point that M can see: the bridge M-P crosses no edge of the boundary or of any hole
+                int best = -1; float bestD = FLT_MAX;
+                for (int k = 0; k < (int)poly.pts.size(); ++k)
+                {
+                    const XMFLOAT2 P = poly.pts[k];
+                    const float dx = P.x - M.x, dy = P.y - M.y, d = dx * dx + dy * dy;
+                    if (d >= bestD) continue;
+                    bool clear = true;
+                    for (size_t e = 0; e < poly.pts.size() && clear; ++e)
+                        if (SegmentsCross(M, P, poly.pts[e], poly.pts[(e + 1) % poly.pts.size()])) clear = false;
+                    for (size_t h2 = hi; h2 < holes.size() && clear; ++h2)
+                        for (size_t e = 0; e < holes[h2].pts.size() && clear; ++e)
+                            if (SegmentsCross(M, P, holes[h2].pts[e], holes[h2].pts[(e + 1) % holes[h2].pts.size()])) clear = false;
+                    if (clear) { best = k; bestD = d; }
+                }
+                if (best < 0) continue;   // no clear bridge (bad input): leave the hole out rather than break the cap
+                // splice: boundary .. P, M, around the hole back to M, P, rest of the boundary
+                CapPoly merged;
+                for (int k = 0; k <= best; ++k) { merged.ids.push_back(poly.ids[k]); merged.pts.push_back(poly.pts[k]); }
+                for (int k = 0; k <= (int)hole.pts.size(); ++k)
+                {
+                    const int hk = (m + k) % (int)hole.pts.size();
+                    merged.ids.push_back(hole.ids[hk]); merged.pts.push_back(hole.pts[hk]);
+                }
+                for (int k = best; k < (int)poly.pts.size(); ++k) { merged.ids.push_back(poly.ids[k]); merged.pts.push_back(poly.pts[k]); }
+                poly = std::move(merged);
+            }
+            out.push_back(std::move(poly));
+        }
+        return out;
+    }
 }
 
 namespace MeshSlicer
@@ -267,17 +377,20 @@ namespace MeshSlicer
         XMFLOAT3 v = Cross(n, u);
         const XMFLOAT3 negN(-n.x, -n.y, -n.z);
 
+        std::vector<CapPoly> loops;
         for (const std::vector<int>& loop : outline.Loops())
         {
-            std::vector<XMFLOAT2> poly(loop.size());
-            XMFLOAT2 mid(0.0f, 0.0f);   // the loop's centre: the cap's uv is measured from here
-            for (size_t k = 0; k < loop.size(); ++k)
-            {
-                const XMFLOAT3& p = outline.points[loop[k]];
-                poly[k] = XMFLOAT2(Dot(p, u), Dot(p, v));
-                mid.x += poly[k].x; mid.y += poly[k].y;
-            }
-            mid.x /= (float)loop.size(); mid.y /= (float)loop.size();
+            CapPoly lp; lp.ids = loop;
+            for (int id : loop) { const XMFLOAT3& p = outline.points[id]; lp.pts.push_back(XMFLOAT2(Dot(p, u), Dot(p, v))); }
+            loops.push_back(std::move(lp));
+        }
+        for (const CapPoly& cap : BuildCapPolys(loops))   // outer boundaries with their holes bridged in
+        {
+            const std::vector<int>& loop = cap.ids;
+            const std::vector<XMFLOAT2>& poly = cap.pts;
+            XMFLOAT2 mid(0.0f, 0.0f);   // the cap's centre: its uv is measured from here
+            for (const XMFLOAT2& q : poly) { mid.x += q.x; mid.y += q.y; }
+            mid.x /= (float)poly.size(); mid.y /= (float)poly.size();
             std::vector<int> tris;
             EarClip(poly, tris);
             for (size_t t = 0; t + 2 < tris.size(); t += 3)
@@ -294,9 +407,11 @@ namespace MeshSlicer
                 // back side: cap faces +n (toward the front side); front side: cap faces -n.
                 // A CCW triangle faces +n geometrically; flip it when the mesh's winding
                 // convention is the opposite one.
-                for (int k = 0; k < 3; ++k) c[k].normal = n;
-                if (winding > 0) AddTri(back, c[0], c[1], c[2]); else AddTri(back, c[0], c[2], c[1]);
-                for (int k = 0; k < 3; ++k) c[k].normal = negN;
+                const XMFLOAT3 lift(n.x * capUv.lift, n.y * capUv.lift, n.z * capUv.lift);   // 0 unless a worn part (CapUv::lift)
+                Vertex b[3] = { c[0], c[1], c[2] };
+                for (int k = 0; k < 3; ++k) { b[k].normal = n; b[k].pos = XMFLOAT3(c[k].pos.x + lift.x, c[k].pos.y + lift.y, c[k].pos.z + lift.z); }
+                if (winding > 0) AddTri(back, b[0], b[1], b[2]); else AddTri(back, b[0], b[2], b[1]);
+                for (int k = 0; k < 3; ++k) { c[k].normal = negN; c[k].pos = XMFLOAT3(c[k].pos.x - lift.x, c[k].pos.y - lift.y, c[k].pos.z - lift.z); }
                 if (winding > 0) AddTri(front, c[0], c[2], c[1]); else AddTri(front, c[0], c[1], c[2]);
             }
         }

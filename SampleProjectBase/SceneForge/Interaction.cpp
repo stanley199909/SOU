@@ -234,6 +234,8 @@ void SceneForge::UpdateInteract(float tick)
 				//   箱の中心だと、煙突の高い炉では中心が視界の上に外れて提示が見えなくなる。
 				//   その他(火钳/扉)は箱の中心。
 				if (it.action == InteractAction::EnterStation) bestCenter = StationBase(it.station);
+				else if (it.action == InteractAction::ToggleDoor)	// 扉: 箱の中心は背の高い扉の真ん中 = 目線より上に出た(2026-12-16 審査会/ユーザー: 高すぎる) → 取っ手の高さ
+					bestCenter = XMFLOAT3((mn.x + mx.x) * 0.5f, mn.y + DOOR_PROMPT_HEIGHT, (mn.z + mx.z) * 0.5f);
 				else bestCenter = XMFLOAT3((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f);
 			}
 		}

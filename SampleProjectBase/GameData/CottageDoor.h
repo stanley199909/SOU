@@ -19,6 +19,11 @@ namespace CottageDoor
 
     // Everything that swings with the door: planks, iron straps (outside) and the
     // thin backing board (inside, blocks light between the planks).
+    // The dirt slab under the floor: its top face lies exactly on the flagstones' bottom faces (both at floor
+    // height) = z-fighting stripes in the gaps between the stones (2026-12-16 playtest). Loaded a little lower.
+    inline std::vector<std::string> SunkNodeNames() { return { "ASM_Floor_Compacted_Dirt_Base" }; }
+    constexpr float SINK_FRACTION = 0.02f;   // of the slab's own height (0.24 m -> about 5 mm): enough for the depth buffer, invisible
+
     inline std::vector<std::string> NodeNames()
     {
         return { "ASM_Back_Door_Leaf_Planked", "ASM_Back_Door_Ironwork", "ASM_Back_Door_Solid_Backing" };

@@ -66,7 +66,7 @@
   "Choir of Voices - Single Chord" by bone666138 https://freesound.org/people/bone666138/sounds/274121/ (result_legendary.wav, stereo)
   "Quill and Parchment.WAV" by Nickh69 https://freesound.org/people/Nickh69/sounds/507864/ (result_quill.wav)
   "Bag Drop Hard Surface 1" by BenjaminNelan https://freesound.org/people/BenjaminNelan/sounds/584440/ (cut_fall.wav)
-  "Metal Object Tapped.aif" by RutgerMuller https://freesound.org/people/RutgerMuller/sounds/104368/ (cut_focus_glint.wav / grind_seg_done.wav 2026-12-08: 昇調・1 kHz 以下を除去・速い減衰)
+  "Metal Object Tapped.aif" by RutgerMuller https://freesound.org/people/RutgerMuller/sounds/104368/ (cut_focus_glint.wav / grind_seg_done.wav 2026-12-08: 昇調・1 kHz 以下を除去・速い減衰) — cut_focus_glint.wav は 2026-12-16 から鍛打の「溜めが PERFECT に届いた」合図 (SE_CHARGE_READY) にも使用
 - 過熱の「ジュー」forge_sizzle.wav (2026-12-08): 外部の録音を使わない合成音(ピンクノイズを帯域フィルタ)。クレジット不要
   "Wooden Hover" / "Wooden Click" by BenjaminNelan https://freesound.org/people/BenjaminNelan/sounds/321082/ , /321083/ (ui_move.wav / ui_confirm.wav)
   "Leather Rubbing Foley Sound" by ALLANZ10D https://freesound.org/people/ALLANZ10D/sounds/269761/ (ui_back.wav / ui_pause.wav)
@@ -199,3 +199,13 @@ published video's description; keep a statement of any later edits.
           Five Armies は FORGE 宣伝映像にも使用。
 ※ CC BY 4.0 の表記はゲーム内では結果画面の下端に出している (HUD.cpp DrawResultUI)。動画では概要欄に書く。
 WAV: Assets/Sound/BGM/bgm_play_crusade.wav / bgm_play_five_armies.wav (2026-11-10 改名)
+
+----------------------------------------------------------------
+効果音ラボ (Sound Effect Lab) — https://soundeffect-lab.info/
+----------------------------------------------------------------
+素材: 「雷魔法4 太い雷が落ちる」 (mp3/magic-electron4.mp3) + 「雷魔法2 小雷撃」 (mp3/magic-electron2.mp3) (戦闘カテゴリ)
+ライセンス: 効果音ラボ利用規約 — 商用利用無料・クレジット表記不要 (https://soundeffect-lab.info/agreement/)
+使用箇所: 鍛打の PERFECT の雷 (SE_BOLT) — Assets/Sound/SE/forge_perfect_bolt.wav (2026-12-16)
+加工: モノラル化 / 44.1 kHz / ピッチ +12% / 先頭 1.0 s に切り詰め / 低域カット(110 Hz HPF, 250 Hz -6 dB)・高域強調(2.5 kHz シェルフ +8 dB, 6 kHz +3 dB) / 0.18 s から指数フェードアウト / ラウドネス正規化 (-12 LUFS, TP -1 dB)
+      + 雷魔法2 の先頭 0.03–0.45 s を重ねる(1.5 kHz HPF, 6 kHz +3 dB, 0.1 s から指数フェード, 0.7 倍) → リミッター → ラウドネス正規化
+原本: Assets/Sound/SE/_source/ThunderMagic/magic-electron4.mp3 / magic-electron2.mp3 (重ねる前の版 = forge_perfect_bolt_eq_only.wav)

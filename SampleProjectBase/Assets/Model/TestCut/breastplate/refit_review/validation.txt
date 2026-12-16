@@ -1,0 +1,11 @@
+plate tris: 4448  shells: 3  non-manifold edges: 0
+dummy edges crossing steel: 0
+dummy verts inside steel: 0
+closest dummy vertex to steel: 0.0191 m (need >= 0.005)
+shell edges crossing other shells: 0
+RESULT: PASS
+Blender 5.1.0 Beta (hash 79ee6b5f9ffe built 2026-02-28 02:47:06)
+OBJ import of 'Medieval_Combat_Dummy.obj' took 11.92 ms
+OBJ import of 'Breastplate.obj' took 10.52 ms
+
+Blender quit

@@ -206,6 +206,7 @@ void SceneRoot::LoadSharedProps()
 		const char* kCottageFbx = "Assets/Medieval_Blacksmith_Cottage_Production/Cottage_Clean.fbx";
 		Model* m = CreateObj<Model>(CottageDoor::HOUSE_KEY);
 		m->SetNodeFilter(Model::NodeFilter::Except, CottageDoor::NodeNames());
+		m->SetNodeSink(CottageDoor::SunkNodeNames(), CottageDoor::SINK_FRACTION);	// 床下の土の板が敷石の底と同じ面 = 隙間がちらつく → 少し下げる
 		if (m->Load(kCottageFbx, 1.0f, false, true))
 			CottageRender::Assign(m);
 		Model* d = CreateObj<Model>(CottageDoor::DOOR_KEY);

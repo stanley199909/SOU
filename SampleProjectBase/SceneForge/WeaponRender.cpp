@@ -1086,17 +1086,20 @@ XMMATRIX SceneForge::HammerWorld(Model* hammer, bool withRecoil)
 	// 翻面中はハンマーを置く: 構え位置から m_hammerStowOff だけずらし、m_hammerStowTilt だけ寝かせる(重みで補間)。
 	const float sw = m_hammerStowW;
 	const float cy = cosf(yaw), sy = sinf(yaw);
-	const float lx = m_hammerStowOff[0] * sw, lz = m_hammerStowOff[2] * sw - HAMMER_RECOIL_BACK * rp;	// 反作用で鉄匠側(手前)へ後退
+	const float stun = ColdStunWeight();	// 冷打の弾かれ(2026-12-16): 腕ごと上・手前へ放り上げられた度合い 0..1
+	const float lx = m_hammerStowOff[0] * sw, lz = m_hammerStowOff[2] * sw - HAMMER_RECOIL_BACK * rp	// 反作用で鉄匠側(手前)へ後退
+	                                                 - m_coldStunBack * stun;	// 弾かれ: さらに手前へ引き戻される
 	const float ironTop = IronTopAt(m_hammerPos.x, m_hammerPos.z);
 	XMFLOAT3 pos = {
 		m_hammerPos.x - head.x + lx * cy + lz * sy,
-		ironTop + m_hammer.Lift() - lowest + m_hammerStowOff[1] * sw,
+		ironTop + m_hammer.Lift() - lowest + m_hammerStowOff[1] * sw + m_coldStunRaise * stun,	// 弾かれ: 持ち上がる
 		m_hammerPos.z - head.z - lx * sy + lz * cy,
 	};
 
 	XMMATRIX world =
 		XMMatrixRotationRollPitchYaw(m_hammerRot[0] - HAMMER_RECOIL_TILT * rp	// 錘頭が上へ翻る
-			+ m_hammerStowTilt * sw,											// 置く時は寝かせる
+			+ m_hammerStowTilt * sw												// 置く時は寝かせる
+			- m_coldStunThrow * stun,											// 弾かれ: 錘頭が上・手前へ放り上げられる(反冲と同じ向き)
 			m_hammerRot[1], m_hammerRot[2]) *
 		XMMatrixRotationY(yaw) *
 		XMMatrixTranslation(pos.x, pos.y, pos.z);
@@ -1196,7 +1199,8 @@ void SceneForge::DrawGrindGlints()
 		const float p = (m_time - g.bornAt) / g.life;			// 0 → 1 の進み
 		if (p < 0.0f || p >= 1.0f) continue;
 		XMFLOAT3 at;
-		if (!GrindSegGlintPos(g.seg, g.lenT, g.atWheel, at)) continue;
+		if (g.atHammer) at = HammerHeadWorld();	// 溜めの合図: 鎚の頭に付いて動く
+		else if (!GrindSegGlintPos(g.seg, g.lenT, g.atWheel, at)) continue;
 		const float env = sinf(p * XM_PI);						// 膨らんでしぼむ(0 → 1 → 0)
 		const float ang = p * GLINT_SPIN;						// 少し回る
 		const float sz  = GLINT_SIZE * g.scale * env;
@@ -1240,4 +1244,16 @@ void SceneForge::DrawGrindGlints()
 	m_mesh->Draw(v);
 	SetBlendMode(BLEND_ALPHA);
 	SetDepthTest(DEPTH_ENABLE_WRITE_TEST);
+}
+
+//--- 冷打の弾かれで鎚が放り上げられている度合い 0..1: COLD_STUN_IN_SEC で一気に 1 へ(弾かれた勢い)、
+//    残りの時間をかけてゆっくり 0 へ(重い鎚を下ろして構え直す)。両方 smoothstep = 動き出しと止まりが緩やか。
+float SceneForge::ColdStunWeight() const
+{
+	if (!ColdStunned()) return 0.0f;
+	const float t = m_time - m_coldStunAt;
+	auto smooth = [](float x) { x = fminf(fmaxf(x, 0.0f), 1.0f); return x * x * (3.0f - 2.0f * x); };
+	const float MIN_SETTLE_SEC = 1e-3f;	// 0 で割らない
+	const float settle = fmaxf(m_coldStunSec - COLD_STUN_IN_SEC, MIN_SETTLE_SEC);
+	return smooth(t / COLD_STUN_IN_SEC) * (1.0f - smooth((t - COLD_STUN_IN_SEC) / settle));
 }

@@ -146,6 +146,7 @@ namespace
 		{ "{Pedal}",    Action::Pedal },
 		{ "{GrindPress}", Action::GrindPress },
 		{ "{Flip}",     Action::Flip },
+		{ "{Pause}",    Action::Pause },	// 一時停止メニュー(Esc / メニューボタン)。2026-12-16: 試し切りの独白に「Esc」を直書きしていた
 		{ "{Look}",     AxisPrompt::Look },
 		{ "{Move}",     AxisPrompt::Move },
 		{ "{Hand}",     AxisPrompt::HandVertical },	// 呼び名だけ使う(マウス / 左スティック)

@@ -103,6 +103,8 @@ bool Model::Load(const char* file, float scaleBase, bool flip, bool simpleMode)
 		if (m_nodeFilter != NodeFilter::None)	// 部品の切り出し(焼き込みでノードの区別が消える前に)
 			ModelImport::FilterByNode(const_cast<aiScene*>(m_pScene), m_nodeFilterNames,
 			                          m_nodeFilter == NodeFilter::Only);
+		if (!m_sinkNames.empty())	// 面が重なる部品を少し下げる(焼き込みでノードの区別が消える前に)
+			ModelImport::SinkNodes(const_cast<aiScene*>(m_pScene), m_sinkNames, m_sinkFraction);
 		m_pScene = importer->ApplyPostProcessing(aiProcess_PreTransformVertices);
 	}
 	if (!m_pScene) {

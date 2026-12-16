@@ -84,4 +84,55 @@ namespace ModelImport
         StripByNode(scene->mRootNode, partNames, keepOnly);
         DeleteUnusedMeshes(scene);
     }
+
+    // Push the named parts DOWN (global -Y, assimp's up axis) by a fraction of their own height.
+    // Use: a part whose top face lies exactly on another part's bottom face (two coplanar
+    // surfaces = z-fighting). Example: the cottage's dirt slab under the flagstones; in the
+    // gaps between the stones both surfaces were drawn at the same depth and flickered.
+    // Unit-free (a fraction of the part's own height), so FBX cm / m scale does not matter.
+    inline bool FindNode(aiNode* node, const std::string& prefix, aiNode*& out)
+    {
+        if (std::strncmp(node->mName.C_Str(), prefix.c_str(), prefix.size()) == 0) { out = node; return true; }
+        for (unsigned i = 0; i < node->mNumChildren; ++i) if (FindNode(node->mChildren[i], prefix, out)) return true;
+        return false;
+    }
+    inline aiMatrix4x4 GlobalOf(const aiNode* node)
+    {
+        aiMatrix4x4 g = node->mTransformation;
+        for (const aiNode* p = node->mParent; p; p = p->mParent) g = p->mTransformation * g;
+        return g;
+    }
+    inline void HeightRange(const aiScene* scene, const aiNode* node, float& minY, float& maxY)
+    {
+        const aiMatrix4x4 g = GlobalOf(node);
+        for (unsigned i = 0; i < node->mNumMeshes; ++i)
+        {
+            const aiMesh* m = scene->mMeshes[node->mMeshes[i]];
+            for (unsigned v = 0; v < m->mNumVertices; ++v)
+            {
+                const float y = (g * m->mVertices[v]).y;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+        for (unsigned i = 0; i < node->mNumChildren; ++i) HeightRange(scene, node->mChildren[i], minY, maxY);
+    }
+    inline void SinkNodes(aiScene* scene, const std::vector<std::string>& partNames, float heightFraction)
+    {
+        if (!scene || !scene->mRootNode) return;
+        for (const std::string& name : partNames)
+        {
+            aiNode* node = nullptr;
+            if (!FindNode(scene->mRootNode, name, node) || !node->mParent) continue;
+            const aiMatrix4x4 g = GlobalOf(node);
+            float minY = 1e30f, maxY = -1e30f;
+            HeightRange(scene, node, minY, maxY);   // the whole subtree (the FBX importer may hang the mesh on a helper child)
+            if (minY > maxY) continue;   // no mesh under this node
+            aiMatrix4x4 down;
+            aiMatrix4x4::Translation(aiVector3D(0.0f, -(maxY - minY) * heightFraction, 0.0f), down);
+            aiMatrix4x4 parentInv = GlobalOf(node->mParent);
+            parentInv.Inverse();
+            node->mTransformation = parentInv * down * g;   // new global = down * old global
+        }
+    }
 }

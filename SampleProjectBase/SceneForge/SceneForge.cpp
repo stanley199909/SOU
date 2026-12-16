@@ -185,6 +185,10 @@ void SceneForge::Init()
 	if (FAILED(glintPS->Load("Assets/Shader/PS_Glint.cso")))
 		MessageBox(nullptr, "PS_Glint.cso", "Shader Error", MB_OK);
 	// 試し切りの刀光(ウェポントレイル)。形は式で描く(貼图なし)
+	// PERFECT の雷(StrikeLightning.cpp)。形は式で描く(貼图なし)
+	PixelShader* boltPS = CreateObj<PixelShader>("PS_Lightning");
+	if (FAILED(boltPS->Load("Assets/Shader/PS_Lightning.cso")))
+		MessageBox(nullptr, "PS_Lightning.cso", "Shader Error", MB_OK);
 	PixelShader* trailPS = CreateObj<PixelShader>("PS_Trail");
 	if (FAILED(trailPS->Load("Assets/Shader/PS_Trail.cso")))
 		MessageBox(nullptr, "PS_Trail.cso", "Shader Error", MB_OK);
@@ -435,6 +439,7 @@ void SceneForge::Uninit()
 	DestroyObj("PS_Spark");
 	DestroyObj("PS_Glint");
 	DestroyObj("PS_Trail");
+	DestroyObj("PS_Lightning");
 	DestroyObj("VS_Bar");
 	DestroyObj("PS_Bar");
 	DestroyObj("VS_Coal");
@@ -538,6 +543,7 @@ void SceneForge::ResetRunState()
 	m_aimRail = m_aimRailSmooth = 0.5f;	// 鉄は金床の中央に(滑らせたずれを持ち越さない)
 	m_canStrike   = false;		// SPACEを一度離すまで蓄力しない
 	m_shake        = 0.0f;
+	m_forgeHitstop = 0.0f; m_boltAt = -1000.0f; m_bolts.clear(); m_shakeSide = 0.0f; m_coldStunAt = -1000.0f; m_chargeReady = false;	// PERFECT のヒットストップと雷
 	m_coldBuzzAt   = -1000.0f;	// 冷打の震えも止める
 	m_popupLife    = 0.0f;
 	m_popupIsJudge = false;
@@ -1112,7 +1118,8 @@ void SceneForge::UpdatePlay(float tick)
 {
 	// 設計者用パネル(F2/F4/F5)を開いている間、画面フェード(遷移)中、および走動モード中はゲーム入力を凍結する。
 	// ※走動中・走動⇔工位の移動アニメ中に打鉄/加熱/工程FSMが動かないよう条件に含める。
-	bool inputOn = !ToolUiOpen() && !m_fade.IsBusy() && !m_walkMode && !Transitioning();
+	bool inputOn = !ToolUiOpen() && !m_fade.IsBusy() && !m_walkMode && !Transitioning()
+	               && !ColdStunned();	// 冷打に弾かれて手が痺れている間は何もできない(打つ・裏返す・離れる。2026-12-16)
 
 	// 自由な試し切り(室内の結算から StartFreeCut で来る)。結算の記録の札は同じ時間のまま進み続ける
 	//   (2026-11-30 ユーザー: 試し切りへ行って飛ばすのは室内の剣の演出だけ。札の書き込み・称号・音楽はそのまま)。
@@ -1273,6 +1280,12 @@ void SceneForge::UpdatePlay(float tick)
 		m_charging = true;
 		m_charge  += CHARGE_RATE * tick;
 		if (m_charge > 1.0f) m_charge = 1.0f;
+		if (!m_chargeReady && ChargeIsPerfect())	// 放せば PERFECT = 鎚の頭がキラッ +「キン」
+		{
+			m_chargeReady = true;
+			m_glints.push_back({ 0, 0.0f, m_time, CHARGE_READY_GLINT_SEC, CHARGE_READY_GLINT_SCALE, false, true });
+			Audio::PlayAt(Audio::SE_CHARGE_READY, HammerHeadWorld(), CHARGE_READY_VOLUME);
+		}
 	}
 	else if (m_charging)
 	{
@@ -1311,7 +1324,9 @@ void SceneForge::UpdatePlay(float tick)
 	//   ・合力 = 張力 + 抵抗力  (重力は静止高に折込み済みなので単列しない)
 	// 上死点を越える過冲(overshoot)も静止高への収束も、係数 k/c/m から自動的に生まれる
 	// =手描きの sin 曲線を廃止。蓄力中だけは手で保持する(離した後にバネが働く)。
+	if (!m_charging) m_chargeReady = false;	// 溜め直す毎に合図をもう一度出す
 	if (m_charging) m_hammer.Hold(m_charge);	// 蓄力中は手で保持(高さ=静止高+蓄力量, 速度0)
+	else if (m_forgeHitstop > 0.0f) {}	// PERFECT のヒットストップ: 鎚は鉄に食い込んだまま止まる(跳ね返りは止まり終えてから。秒は Update で減らす)
 	else            m_hammer.Update(tick);		// 離した後: 振り下ろし → 鉄に届く → バネ-阻尼で静止高へ(積分はクラス内)
 	// 錘が鉄(または金床)に届いた瞬間 = 打撃(2026-10-27: 旧は離した瞬間に結果を出し、錘を接触位置へ瞬間移動させていた)
 	float impactSpeed = 0.0f;
@@ -1326,11 +1341,13 @@ void SceneForge::UpdatePlay(float tick)
 	// 手柄の震動(鎚の ① 溜め / ③ 跳ね返り。② 当たる は DoStrike)
 	if (m_charging) Haptics::Hold(ScaleRumble(RUMBLE_CHARGE, m_charge));	// 引き絞るほど指に張り詰める
 	UpdateReboundHaptics();
+	if (ColdStunned()) Haptics::Hold(ScaleRumble(RUMBLE_COLD_NUMB, ColdStunLeft()));	// 痺れ: 弾かれた直後が一番強く、だんだん消える
 
 	UpdateHammerFollow(tick);	// 鎚の横位置を照準点へ平滑追従
 
 	// --- フィードバックの減衰 ---
 	if (m_shake > 0.0f)     { m_shake -= tick * 3.0f; if (m_shake < 0.0f) m_shake = 0.0f; }
+	if (m_shakeSide > 0.0f) { m_shakeSide -= tick * 3.0f; if (m_shakeSide < 0.0f) m_shakeSide = 0.0f; }	// PERFECT の横揺れも同じ速さで収まる
 	if (m_popupLife > 0.0f) m_popupLife -= tick;
 
 	// --- 工程(step)状態機を進める ---
@@ -1413,9 +1430,10 @@ float SceneForge::IronSoftness(float heat) const
 //    熱い鉄は柔らかく、鎚を受け止めて潰れる → 重い錘の「ドスッ」が主。
 //    緑帯の下端に近い(冷えてきた)鉄は硬く、鎚を跳ね返す → 軽い錘の「カンッ」が主。
 //    頭にごく短い「カッ」(トランジェント)を重ねる = 鉄と鉄がぶつかった瞬間の鋭さ。叩く指(RT)にも「コツン」。
-void SceneForge::PulseStrike(float power, float heat)
+void SceneForge::PulseStrike(float power, float heat, const StrikeFeel* feel)
 {
-	const float amp  = RUMBLE_STRIKE_BASE + RUMBLE_STRIKE_GAIN * power;
+	// 強さ: 3段の打撃 = 満(BASE + GAIN)× その段の倍率 / それ以外(熱すぎ・完成済み)= 溜めた力で連続的に
+	const float amp  = feel ? (RUMBLE_STRIKE_BASE + RUMBLE_STRIKE_GAIN) * feel->rumble : RUMBLE_STRIKE_BASE + RUMBLE_STRIKE_GAIN * power;
 	const float soft = IronSoftness(heat);
 	Haptics::Pulse(ScaleRumble(RUMBLE_STRIKE_TRANSIENT, amp), RUMBLE_STRIKE_TRANSIENT_SEC);
 	Rumble body;
@@ -1467,7 +1485,11 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 
 	// 温度が下がる / 火花 / 振動
 	m_forging.AddHeat(-STRIKE_COOL);	// 打撃で熱が金床/鎚へ逃げる
-	float sparkScale = (0.4f + power * 1.2f) * (over ? 0.7f : 1.0f);
+	// 成形できた打撃(Shaped)は WEAK / GOOD / PERFECT の3段で手応えをはっきり分ける(m_strikeFeel)。それ以外は今まで通り溜めた力で連続的に
+	const bool        shaped = (outcome == ForgingSim::StrikeOutcome::Shaped);
+	const StrikeTier  tier   = TierOf(power);
+	const StrikeFeel* feel   = shaped ? &m_strikeFeel[tier] : nullptr;
+	float sparkScale = feel ? feel->sparks : (0.4f + power * 1.2f) * (over ? 0.7f : 1.0f);
 	if (!cold) Strike(sparkScale);
 
 	// 打撃音: 冷打は鈍い音。通常打撃は金床音を 1→2→1→2 と交互に鳴らす
@@ -1475,24 +1497,31 @@ void SceneForge::DoStrike(float power)	// power 0..1 = 錘が当たった速さ(
 	else
 	{
 		// リズムに乗った打撃は、金床が少し高く澄んで鳴る(口笛の代わりのリズムの手応え。口笛は区域完成の合図専用)
-		Audio::PlayAt(m_hammerAlt ? Audio::SE_ANVIL2 : Audio::SE_ANVIL1, m_aimWorld, 0.55f + power * 0.45f,
+		Audio::PlayAt(m_hammerAlt ? Audio::SE_ANVIL2 : Audio::SE_ANVIL1, m_aimWorld, feel ? feel->volume : 0.55f + power * 0.45f,
 		            inGroove ? GROOVE_RING_PITCH : 1.0f);
 		m_hammerAlt = !m_hammerAlt;
 	}
+	// PERFECT: 鎚が鉄に食い込んだまま一瞬止まり(ヒットストップ)、鎚から刃へ雷が「バチバチッ」と流れる(音は SpawnStrikeLightning)
+	if (shaped && tier == TIER_PERFECT)
+	{
+		m_forgeHitstop = m_perfectHitstop;
+		m_shakeSide = m_perfectSideShake;	// 縦だけでなく横にも揺れる = 一番大きく揺れた感じ(2026-12-16 ユーザー)
+		SpawnStrikeLightning();
+	}
 	// 手柄の震動: 冷打 = 硬い「ガツン」/ 通常 = 溜めた力と温度で強さと音色(熱い=重く柔らかい / 冷たい=鋭く硬い)
 	if (cold) Haptics::Pulse(RUMBLE_COLD_HIT, RUMBLE_COLD_HIT_SEC);
-	else      PulseStrike(power, heat);
+	else      PulseStrike(power, heat, feel);
 	// ③ 跳ね返りの量: 冷たい(硬い)鉄ほど鎚を跳ね返す / 熱い(柔らかい)鉄は受け止める(死に打ち)。物理(鎚の動き)は変えない=震動だけ
 	m_reboundHardness = cold ? REBOUND_HARDNESS_HARD
 	                         : Lerp::Linear(REBOUND_HARDNESS_HARD, REBOUND_HARDNESS_SOFT, IronSoftness(heat));
 
 	// 画面: 熱い打撃 = 鎚が鉄に沈む重い縦揺れ / 冷打 = 縦揺れなし、手が痺れる小さく速い震え(ShakeOffsetY)。
 	//   旧: 冷打の方が大きく縦に揺れた = 重く打ち込んだ様に見え、冷えた鉄に弾かれた感じがしなかった(2026-12-08 ユーザー)
-	if (cold) { m_coldBuzzAt = m_time; m_coldBuzzPower = power; }
-	else      m_shake = 0.3f + power * 0.7f;
+	if (cold) { m_coldBuzzAt = m_time; m_coldBuzzPower = power; m_coldStunAt = m_time; m_shakeSide = fmaxf(m_shakeSide, m_coldStunSide); }	// 弾かれ: 横にも揺れ、しばらく動けない
+	else      m_shake = feel ? feel->shake : 0.3f + power * 0.7f;
 	// 跳ね返り = 当たった速さ × 反発係数。熱い(柔らかい)鉄は受け止めて跳ねにくく、冷たい(硬い)鉄は弾き返す
 	//   (上の震動の m_reboundHardness と同じ考え。ここでは錘の動きそのものが変わる)。冷打は大きく弾かれる = 見て分かる
-	m_hammer.Rebound(cold ? m_hammer.restitutionColdHit
+	m_hammer.Rebound(cold ? m_hammer.restitutionColdHit * m_coldStunKick	// 弾かれ: 普段の冷打より大きく跳ね返る
 	                      : Lerp::Linear(m_hammer.restitutionCold, m_hammer.restitutionHot, IronSoftness(heat)));
 	StartReboundHaptics(cold ? RUMBLE_COLD_HIT_SEC : RUMBLE_STRIKE_SEC);	// 跳ね返りは「当たる」の震動が終わってから(重ねると打撃の芯がぼける。2026-11 審査会)
 
@@ -2627,7 +2656,10 @@ void SceneForge::Update(float tick)
 		const float NORMAL_SPEED = 1.0f;
 		m_particles.EmitSteamLine(m_bladeLineA, m_bladeLineB, STEAM_SPREAD, STEAM_RATE * m_boil, tick, NORMAL_SPEED);
 	}
-	m_particles.Update(tick * TestCutTimeScale(), m_time);	// 試し切りのヒットストップ中は藁屑も止まる(普段は 1 倍)
+	const bool forgeHitstop = m_forgeHitstop > 0.0f;
+	if (forgeHitstop) m_forgeHitstop = fmaxf(m_forgeHitstop - tick, 0.0f);	// 鍛造の PERFECT のヒットストップ(どの状態でも必ず減る所で減らす)
+	m_particles.Update(tick * TestCutTimeScale() * (forgeHitstop ? 0.0f : 1.0f), m_time);	// ヒットストップ中(試し切り / 鍛造の PERFECT)は藁屑・火花も止まる(普段は 1 倍)
+	UpdateStrikeLightning();	// PERFECT の雷: 形のちらつき・寿命(StrikeLightning.cpp)
 	UpdateTestCut(tick);	// 試し切りの藁人形: 切った断片の落下(剛体)。どの状態でも動かす(切った直後に工位へ入っても落ち切る)
 	UpdateWaterSim(tick);	// 水槽の水面の波(刃・泡で押し、波動方程式で広げる)
 }
@@ -2679,6 +2711,7 @@ void SceneForge::Draw()
 
 	{ GpuProfiler::Scope t((const char*)u8"火の粉・蒸気"); DrawEmbers(); DrawSteam(); }	// 炭火から立ち上る余燼(火花描画より前に) / 淬火の蒸気
 	DrawGrindGlints();	// 研ぎの区域が仕上がった瞬間の光芒(刃の手前に加算で重ねる)
+	DrawStrikeLightning();	// 鍛造の PERFECT の雷(加算。StrikeLightning.cpp)
 	DrawSwordTrail();	// 試し切りの刀光(加算。剣の後ろに残る光の帯。TestCut.cpp)
 	DrawResultGlint();	// 結算: 刀身を走る光(加算。ResultStage.cpp)
 	{ GpuProfiler::Scope t((const char*)u8"手に持った物"); DrawViewmodel(); }	// 手に持った鉄+火钳(深度範囲を詰めて手前に。運んでいない時は何もしない。Carry.cpp)
@@ -2779,3 +2812,9 @@ void SceneForge::Draw()
 	SetDepthTest(DEPTH_ENABLE_WRITE_TEST);
 }
 
+
+//--- 今放せば PERFECT か。打撃の判定(DoStrike の TierOf)と同じ式を、溜めから当たる速さを予測して使う。
+bool SceneForge::ChargeIsPerfect() const
+{
+	return TierOf(m_hammer.ImpactPower(m_hammer.ImpactSpeedFor(m_charge))) == TIER_PERFECT;
+}

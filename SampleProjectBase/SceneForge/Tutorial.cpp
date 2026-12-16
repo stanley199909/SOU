@@ -31,7 +31,7 @@ const SceneForge::LessonDef SceneForge::LESSONS[] =
 	{ LessonId::Flip,      LessonAnim::FlipHold,      NO_KEY,           (const char*)u8"{Flip}を長押しして、刃を裏返す",                1.0f,  0.0f,  3 },	// 片面が済んだら(打ち続けるより先に)
 	{ LessonId::LeaveCold, LessonAnim::PressKey,      Action::Interact, (const char*)u8"鉄が冷えた。{Interact}で鉄を掴んで離れ、炉へ運んで熱し直す", 1.0f,  0.0f,  3 },	// 救急: 冷打を重ねたら
 	{ LessonId::Aim,       LessonAnim::MouseVertical, NO_KEY,           (const char*)u8"{Hand}を上下に動かして、叩く場所を狙う",       0.5f,  0.0f,  3 },
-	{ LessonId::Strike,    LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}を長押しして力を溜め、離して叩く",   1.0f, 10.0f,  0 },
+	{ LessonId::Strike,    LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}を長押しして力を溜め、ハンマーが光ったら離して叩く", 1.0f, 10.0f,  0 },	// 光った = 今放せば PERFECT(2026-12-16 ChargeIsPerfect)
 	{ LessonId::ReadGauge, LessonAnim::PointGauge,    NO_KEY,           (const char*)u8"温度ゲージの緑の間だけ、叩くと形が変わる",     3.0f,  0.0f,  0 },
 	{ LessonId::HitScale,  LessonAnim::StrikeHold,    NO_KEY,           (const char*)u8"{Use}で、表面の黒い皮が残っている所を叩く",   1.0f,  0.0f,  0 },	// 術語(黒皮/酸化スケール/金肌)でなく見た目で言う=時代設定に依らない(2026-10-14)
 	// --- 炉 ---
@@ -47,7 +47,7 @@ const SceneForge::LessonDef SceneForge::LESSONS[] =
 	// 研ぐ基本: 左の長押し(刃を当てる)と右の連打(踏んで回す)は「同時に・ずっと」続ける操作 → 1つの課で同時に教える。
 	//   2026-10-12 ユーザー: 別々に教えると「一緒に押さなくてよい」と思わせ、踏むのを止めて砥石が止まり、案内が行き来した。
 	//   覚えた後は「思い出させる」課(remind): 研ぐのが止まった時だけ出る。通常モードは 3 秒止まったら。
-	{ LessonId::GrindRun,  LessonAnim::GrindRun,      NO_KEY,           (const char*)u8"{GrindPress}を長押ししたまま、{Pedal}を連打して砥石を回す", 1.5f, 3.0f, 0, true },
+	{ LessonId::GrindRun,  LessonAnim::GrindRun,      NO_KEY,           (const char*)u8"{GrindPress}で刃を砥石に当てたまま、{Pedal}でペダルを踏んで砥石を回す", 1.5f, 3.0f, 0, true },
 	{ LessonId::GrindSlide,LessonAnim::GrindSlide,    NO_KEY,           (const char*)u8"{GrindPress}長押し・{Pedal}連打のまま、{Hand}を左右に動かして刃全体を研ぐ", 0.5f, 0.0f, 10 },	// 2026-10-19: 旧は左右の絵だけ=押すのを止めてよいと誤解された
 	// --- 炉の上で焼き戻し(2026-10-27 ガイド付きの為に追加。need = 滑らせた量 m_temperU の合計。救急: 4 秒動かさなかったら) ---
 	{ LessonId::Temper,    LessonAnim::HandHorizontal, NO_KEY,          (const char*)u8"{Hand}を左右に動かして刃を炭の上で温め、刃先が麦わら色になったら{Interact}で取り出す", 0.3f, 4.0f, 0 },
@@ -351,11 +351,17 @@ static void DrawLessonRing(ImDrawList* dl, ImVec2 c, float size, float fill01, f
 }
 
 //--- キーの絵の上の小さな一言(「長押し」「連打」「左右」= どの押し方/動かし方か)。
+static const float LESSON_LABEL_RATIO = 0.020f;	// 絵の上の一言の文字の高さ(画面高さ比)
+//--- 絵の上の一言の幅(px)。左右に並べた絵の一言が重ならない様に間隔を決めるのに使う
+static float LessonLabelWidth(const char* text)
+{
+	const float lpx = ImGui::GetIO().DisplaySize.y * LESSON_LABEL_RATIO;
+	return DebugUI::FontJPFor(lpx)->CalcTextSizeA(lpx, FLT_MAX, 0.0f, text).x;
+}
 static void DrawLessonLabel(ImDrawList* dl, const char* text, ImVec2 iconCenter, float size, float alpha01)
 {
-	const float LABEL_RATIO = 0.020f;	// 文字の高さ(画面高さ比)
 	const float LABEL_ABOVE = 0.95f;	// 絵の中心から文字までの上への距離(キーの絵の大きさに対する比)。輪の上
-	const float lpx = ImGui::GetIO().DisplaySize.y * LABEL_RATIO;
+	const float lpx = ImGui::GetIO().DisplaySize.y * LESSON_LABEL_RATIO;
 	ImFont* f = DebugUI::FontJPFor(lpx);
 	const ImVec2 sz = f->CalcTextSizeA(lpx, FLT_MAX, 0.0f, text);
 	const ImVec2 pos(iconCenter.x - sz.x * 0.5f, iconCenter.y - size * LABEL_ABOVE - sz.y);
@@ -837,9 +843,15 @@ void SceneForge::DrawGrindRunLesson(float alpha, float scale, unsigned int tint,
 	const char* tapKey  = LessonKeyIcon(Action::Pedal,      tapOutline);	// 右クリック / RT
 	// 絵の左右は手で押す位置と同じ: マウスも手柄も 左 = 長押し(左ボタン / LT)・右 = 連打(右ボタン / RT)
 	const float  side = 1.0f;
+	// 一言 = 押し方 + 何が起きるか(2026-12-15 審査会 12-12「LT/RT が何をするか分からない」。下の操作ガイドと同じ言葉)
+	const char*  holdLabel = (const char*)u8"長押し：刃を当てる";
+	const char*  tapLabel  = (const char*)u8"連打：ペダルを踏む";
+	const float  LABEL_SPACE_RATIO = 0.02f;	// 2つの一言の間の最小の空き(画面高さ比)
+	const float  labelW = fmaxf(LessonLabelWidth(holdLabel), LessonLabelWidth(tapLabel));
+	const float  half = fmaxf(size * GAP, (labelW + disp.y * LABEL_SPACE_RATIO) * 0.5f);	// 中心から各絵まで(一言が長ければ広げる)
 
 	// 長押し(押している間は押した絵のまま薄く。押していなければ見本を繰り返す)
-	const ImVec2 lc(c.x - side * size * GAP, c.y);
+	const ImVec2 lc(c.x - side * half, c.y);
 	const float  la = alpha * (holdOK ? DONE_ALPHA : 1.0f);
 	if (holdOK) { DrawLessonIcon(dl, holdKey, ImVec2(lc.x, lc.y + size * LESSON_PRESS_SINK), size, la, tint); DrawLessonRing(dl, lc, size, 1.0f, la); }
 	else
@@ -850,15 +862,15 @@ void SceneForge::DrawGrindRunLesson(float alpha, float scale, unsigned int tint,
 	}
 
 	// 連打(ペダルと同じ間隔で押す ↔ 離すを繰り返す。回っていれば薄く)
-	const ImVec2 rc(c.x + side * size * GAP, c.y);
+	const ImVec2 rc(c.x + side * half, c.y);
 	const float  ra = alpha * (tapOK ? DONE_ALPHA : 1.0f);
 	const float  p  = fmodf(m_lessonClock, TAP_PERIOD) / TAP_PERIOD;
 	if (p < TAP_PRESS_FRAC) DrawLessonIcon(dl, tapKey, ImVec2(rc.x, rc.y + size * LESSON_PRESS_SINK), size, ra, tint);
 	else                    DrawLessonIcon(dl, tapOutline.c_str(), rc, size, ra, tint);
 
-	// 上に「長押し」「連打」(どちらがどの押し方かを文字でも)
-	DrawLessonLabel(dl, (const char*)u8"長押し", lc, size, la);
-	DrawLessonLabel(dl, (const char*)u8"連打",   rc, size, ra);
+	// 上に「押し方：何が起きるか」
+	DrawLessonLabel(dl, holdLabel, lc, size, la);
+	DrawLessonLabel(dl, tapLabel,  rc, size, ra);
 }
 
 //--- 課の絵を種類で描き分ける(表の LessonAnim)。

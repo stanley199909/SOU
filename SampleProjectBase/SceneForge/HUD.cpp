@@ -391,14 +391,21 @@ int PromptLineChars(const char* text)
 	return n;
 }
 
+
+//--- 縁取り付き(暗い画面の上) / 素の字(白い対話框の上 = 暗い縁は滲んで見える)
+static void DrawPlainOrOutlined(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text, bool outline)
+{
+	if (outline) DrawOutlinedText(dl, f, px, x, y, col, text);
+	else         dl->AddText(f, px, ImVec2(x, y), col, text);
+}
 //--- maxChars >= 0 なら先頭から maxChars 文字だけ描く(文字送り)。位置は全文を描く時と同じ = 字が出ても行が動かない
-void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text, int maxChars)
+void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsigned int col, const char* text, int maxChars, bool outline)
 {
 	if (maxChars < 0) maxChars = INT_MAX;
 	if (!HasPromptTokens(text))
 	{
 		const std::string part(text, Utf8PrefixBytes(text, maxChars));
-		DrawOutlinedText(dl, f, px, x, y, col, part.c_str());
+		DrawPlainOrOutlined(dl, f, px, x, y, col, part.c_str(), outline);
 		return;
 	}
 	const float lineH = f->CalcTextSizeA(px, FLT_MAX, 0.0f, "A").y;
@@ -412,7 +419,7 @@ void DrawPromptLine(ImDrawList* dl, ImFont* f, float px, float x, float y, unsig
 		{
 			const int n = Utf8Count(p.text.c_str());
 			const std::string part(p.text.c_str(), Utf8PrefixBytes(p.text.c_str(), maxChars));
-			DrawOutlinedText(dl, f, px, x, y, col, part.c_str());
+			DrawPlainOrOutlined(dl, f, px, x, y, col, part.c_str(), outline);
 			x += f->CalcTextSizeA(px, FLT_MAX, 0.0f, p.text.c_str()).x;
 			maxChars -= n;
 			continue;
@@ -1045,7 +1052,8 @@ void SceneForge::DrawPlayUI()
 			//   框は Kenney「UI Pack」(CC0)の input_square = 白・細い灰の縁・角丸。9-slice で文の長さに合わせる。
 			//   字の色は白の上で読める様に暗くする(色分けの色相は残す: 冷たい=青み / 熱すぎ=赤み)。
 			const float SPEECH_CX       = 0.79f;	// 対話框の中心の横位置(画面幅比)= 金床の右の空いている壁
-			const float SPEECH_CY       = 0.47f;	// 同 縦位置(画面高さ比)
+			const float SPEECH_CY       = 0.34f;	// 同 縦位置(画面高さ比)。2026-12-16: 0.47 は研ぎの課の一言(LESSON_CENTER_Y の上)と重なった → 課の上へ
+			const float SPEECH_MARGIN   = 0.02f;	// 框が画面の端からはみ出さない様に空ける幅(画面幅比)。長い独白は框ごと左へ寄せる
 			const float SPEECH_TEXT_K   = 0.85f;	// 字の大きさ(日本語フォントの基本の大きさに対する比)
 			const float SPEECH_PAD_X_K  = 1.0f;		// 字の左右の余白(字の高さに対する比)
 			const float SPEECH_PAD_Y_K  = 0.6f;		// 字の上下の余白(同)
@@ -1057,16 +1065,16 @@ void SceneForge::DrawPlayUI()
 			const ImVec2 disp = ImGui::GetIO().DisplaySize;
 			const ImVec2 ts = MeasurePromptLine(sf, px, line);	// 全文の大きさ = 字が出ても框の大きさは変わらない
 			const float a01 = ((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;
-			const float cx = disp.x * SPEECH_CX, cy = disp.y * SPEECH_CY;
+			const float halfW = ts.x * 0.5f + px * SPEECH_PAD_X_K;
+			const float cx = fminf(disp.x * SPEECH_CX, disp.x * (1.0f - SPEECH_MARGIN) - halfW), cy = disp.y * SPEECH_CY;	// 右端が画面の外へ出ない(2026-12-16: 長い独白が切れていた)
 			const ImVec2 pa(cx - ts.x * 0.5f - px * SPEECH_PAD_X_K, cy - ts.y * 0.5f - px * SPEECH_PAD_Y_K);
 			const ImVec2 pb(cx + ts.x * 0.5f + px * SPEECH_PAD_X_K, cy + ts.y * 0.5f + px * SPEECH_PAD_Y_K);
 			DrawNineSlice(HudDrawList(), speechBox.get(), pa, pb, SPEECH_SRC_CORNER, px * SPEECH_CORNER_K / SPEECH_SRC_CORNER,
 			              IM_COL32(255, 255, 255, (int)(255 * a01)));
 			const ImU32 ink = IM_COL32((int)((col & 0xFF) * SPEECH_INK_K), (int)(((col >> 8) & 0xFF) * SPEECH_INK_K),
 			                           (int)(((col >> 16) & 0xFF) * SPEECH_INK_K), (int)(255 * a01));
-			// 白い框の上なので縁取りは付けない(暗い縁は滲んで見える)= 素の字。独白に {Use} 等の印は無い
-			const std::string shown(line, Utf8PrefixBytes(line, monoChars));
-			HudDrawList()->AddText(sf, px, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), ink, shown.c_str());
+			// 白い框の上なので縁取りは付けない(暗い縁は滲んで見える)= 素の字。{Pause} 等の印は今の機器のボタンの絵になる(2026-12-16: 「Escで終える」をパッドでも出していた)
+			DrawPromptLine(HudDrawList(), sf, px, cx - ts.x * 0.5f, cy - ts.y * 0.5f, ink, line, monoChars, false);
 		}
 		else if (line) DrawSubtitle(line, HUD_MONOLOGUE_Y_RATIO, jp->FontSize * scale, jp, col, monoChars);
 	}
@@ -1300,7 +1308,8 @@ void SceneForge::DrawStepTracker()
 			m_trackerPopUntil = fmaxf(m_trackerPopUntil, m_time + TRACKER_POP_SEC);
 		m_trackerDoneFaces = doneFaces;
 	}
-	const bool wantShown = InputActions::Held(Action::Peek) || m_time < m_trackerPopUntil;
+	// 見習い = いつも出しておく(2026-12-12 審査会: Tab を押せば出ると気付かない。初心者は今の工程をいつでも見られる様に)
+	const bool wantShown = TrackerAlwaysShown() || InputActions::Held(Action::Peek) || m_time < m_trackerPopUntil;
 	m_trackerSlide = Lerp::Damp(m_trackerSlide, wantShown ? 1.0f : 0.0f, TRACKER_SLIDE_LAMBDA, ImGui::GetIO().DeltaTime);
 	// 引っ込んだ位置 = パネルの右の端だけ(TRACKER_PEEK_EDGE)が画面の左に残る所。
 	//   端が見えている = 「ここに何かある、押せば出る」と気付ける(2026-11-21 ユーザー要望。完全に隠すと存在に気付かない)
@@ -1439,7 +1448,7 @@ void SceneForge::DrawStepTracker()
 //    それらは工程を増やさず(配方=データは不変)、ここで温度/鉄の在り処/面の進捗を見て言い分ける。
 //    上から順に、より緊急な状況を先に見る(冷えて叩けない > 裏返し > 工程の基本文)。
 //    閾値は既存の物(COLD_LIMIT=冷打になる温度 / IDEAL_MIN=適温帯の下限 / QUENCH_MIN_TEMP)を使う=判定とズレない。
-const char* SceneForge::GuideFor(Station& goal) const
+const char* SceneForge::GuideForStep(Station& goal) const
 {
 	const StepSetting& st = CurrentStep();
 	const float heat = m_forging.Heat();
@@ -1499,6 +1508,54 @@ const char* SceneForge::GuideFor(Station& goal) const
 	default:
 		return st.instruction;
 	}
+}
+
+//--- 案内文 = 工程の文。ただし見習いで、行き先の工位にいない間は「どのボタンで、どこへ」に替える。
+//    2026-12-16 ユーザー: 審査員が鍛造の後、{Interact}で金床を離れると分からず止まった → 見習いは最後まで案内を止めない。
+//    工程の文(「鉄が冷めた」等の理由)は工程リストと温度ゲージでも分かるので、ここでは「次に押すボタン」を優先する。
+const char* SceneForge::GuideFor(Station& goal) const
+{
+	const char* text = GuideForStep(goal);
+	if (!GuideNeverStops() || Transitioning()) return text;	// 工位⇔歩きの移動中は文を変えない(ちらつかない)
+	const char* hint = MoveHint(goal);
+	return hint ? hint : text;
+}
+
+//--- 行き先の工位にいない時の一文。工位ごとに固定の文 = ポインタが変わらない(UpdateGuide が「文が変わった」をポインタで見る)。
+//    3つの場面:
+//      工位にいて、鉄がここにある → {Interact}で掴んで持って出る(Interact の実際の動き = BeginExitStation + m_gripAfterExit)
+//      工位にいて、鉄はここに無い → {Interact}で離れる
+//      歩いている → ▼の工位へ行き {Interact}(鉄を持っていれば置く)
+const char* SceneForge::MoveHint(Station goal) const
+{
+	const char* name = StationName(goal);
+	if (!name[0]) return nullptr;
+	enum Form { TAKE_IRON, LEAVE, WALK_CARRY, WALK, FORM_COUNT };
+	static const Station STATIONS[] = { Station::Anvil, Station::Hearth, Station::Grindstone, Station::Trough, Station::TestCut };
+	static const int STATION_COUNT = (int)(sizeof(STATIONS) / sizeof(STATIONS[0]));
+	static std::string table[FORM_COUNT][STATION_COUNT];
+	static bool built = false;
+	if (!built)
+	{
+		for (int i = 0; i < STATION_COUNT; ++i)
+		{
+			const std::string n = StationName(STATIONS[i]);
+			table[TAKE_IRON][i]  = (const char*)u8"{Interact}で鉄を掴み、" + n + (const char*)u8"へ運ぶ";
+			table[LEAVE][i]      = (const char*)u8"{Interact}で離れ、" + n + (const char*)u8"へ向かう";
+			table[WALK_CARRY][i] = (const char*)u8"▼の" + n + (const char*)u8"へ行き、{Interact}で鉄を置く";
+			table[WALK][i]       = (const char*)u8"▼の" + n + (const char*)u8"へ行き、{Interact}で使う";
+		}
+		built = true;
+	}
+	int idx = -1;
+	for (int i = 0; i < STATION_COUNT; ++i) if (STATIONS[i] == goal) idx = i;
+	if (idx < 0) return nullptr;
+
+	Form form;
+	if (m_walkMode)                 form = m_carrying ? WALK_CARRY : WALK;
+	else if (m_station == goal)     return nullptr;	// もう行き先にいる = 工程の文のまま
+	else                            form = (m_workAt == m_station && !m_carrying && m_station != Station::TestCut) ? TAKE_IRON : LEAVE;	// Interact の takeIron と同じ条件
+	return table[form][idx].c_str();
 }
 
 //--- 毎フレーム: 案内文と行き先を更新。文が変わった時だけ時刻を記録(淡入のきっかけ)。
@@ -3046,6 +3103,35 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SliderFloat((const char*)u8"反発係数（金床）",     &m_hammer.restitutionAnvil, 0.0f, 1.0f, "%.2f");
 
 	// --- 裏返し(F を押し続ける間の拍) ---
+	ImGui::SeparatorText((const char*)u8"打撃の手応え（WEAK / GOOD / PERFECT）");	// 2026-12-16: 3段の差をはっきり。成形できた打撃だけ
+	{
+		const char* TIER_NAMES[TIER_COUNT] = { "WEAK", "GOOD", "PERFECT" };
+		for (int t = 0; t < TIER_COUNT; ++t)
+		{
+			ImGui::PushID(t);
+			ImGui::TextDisabled("%s", TIER_NAMES[t]);
+			ImGui::SliderFloat((const char*)u8"画面の揺れ", &m_strikeFeel[t].shake,  0.0f, 1.5f, "%.2f");
+			ImGui::SliderFloat((const char*)u8"震動（倍）", &m_strikeFeel[t].rumble, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat((const char*)u8"火花（倍）", &m_strikeFeel[t].sparks, 0.0f, 3.0f, "%.2f");
+			ImGui::SliderFloat((const char*)u8"金床音の大きさ", &m_strikeFeel[t].volume, 0.0f, 1.0f, "%.2f");
+			ImGui::PopID();
+		}
+		ImGui::SliderFloat((const char*)u8"PERFECT：ヒットストップ", &m_perfectHitstop, 0.0f, 0.2f, "%.3f 秒");	// 鎚が鉄に食い込んだまま止まる
+		ImGui::SliderFloat((const char*)u8"PERFECT：横揺れ", &m_perfectSideShake, 0.0f, 1.5f, "%.2f");	// 縦に加えて左右にも揺れる
+		ImGui::SliderFloat((const char*)u8"雷：見えている秒", &m_boltLife, 0.1f, 1.0f, "%.2f");
+		ImGui::SliderFloat((const char*)u8"雷：刃の端まで這う秒", &m_boltCrawlSec, 0.02f, 0.6f, "%.2f");
+		ImGui::SliderFloat((const char*)u8"雷：太さ", &m_boltWidth, 0.002f, 0.04f, "%.3f m");
+		ImGui::SliderFloat((const char*)u8"雷：明るさ", &m_boltIntensity, 0.5f, 10.0f, "%.1f");
+		ImGui::SliderFloat((const char*)u8"雷：音の大きさ", &m_boltVolume, 0.0f, 1.0f, "%.2f");
+		if (ImGui::Button((const char*)u8"雷を出してみる")) SpawnStrikeLightning();	// 金床で鉄を置いたまま、叩かずに確かめる
+		ImGui::TextDisabled((const char*)u8"冷打の弾かれ（動けない間は 打つ・裏返す・離れる が全部できない）");
+		ImGui::SliderFloat((const char*)u8"弾かれ：動けない秒", &m_coldStunSec, 0.0f, 4.0f, "%.2f");
+		ImGui::SliderFloat((const char*)u8"弾かれ：跳ね返りの倍率", &m_coldStunKick, 1.0f, 2.0f, "%.2f");
+		ImGui::SliderFloat((const char*)u8"弾かれ：放り上げる角度", &m_coldStunThrow, 0.0f, 1.6f, "%.2f rad");
+		ImGui::SliderFloat((const char*)u8"弾かれ：手前へ引く距離", &m_coldStunBack, 0.0f, 0.4f, "%.2f m");
+		ImGui::SliderFloat((const char*)u8"弾かれ：持ち上がる高さ", &m_coldStunRaise, 0.0f, 0.4f, "%.2f m");
+		ImGui::SliderFloat((const char*)u8"弾かれ：画面の横揺れ", &m_coldStunSide, 0.0f, 1.5f, "%.2f");
+	}
 	ImGui::SeparatorText((const char*)u8"裏返し（秒）");
 	ImGui::SliderFloat((const char*)u8"火ばさみを取る", &m_flipTongsOutTime, 0.2f, 3.0f, "%.2f");
 	ImGui::SliderFloat((const char*)u8"刃を掴む",       &m_flipGripTime,     0.1f, 2.0f, "%.2f");
@@ -3102,6 +3188,11 @@ void SceneForge::DrawFeelPanel()
 	}
 	ImGui::SliderFloat((const char*)u8"ヒットストップ：斬り抜けた時", &m_cutHitstopCut, 0.0f, 0.4f, "%.2f 秒");	// 当たった瞬間に全てが止まる長さ
 	ImGui::SliderFloat((const char*)u8"ヒットストップ：止まった時", &m_cutHitstopStuck, 0.0f, 0.4f, "%.2f 秒");
+	ImGui::TextDisabled((const char*)u8"手応えの倍率（震動・揺れ・視点の振れ・視界の詰まり）。剣の等級ごと");
+	ImGui::SliderFloat((const char*)u8"手応え：S", &m_cutFeel[0], 0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat((const char*)u8"手応え：A", &m_cutFeel[1], 0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat((const char*)u8"手応え：B", &m_cutFeel[2], 0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat((const char*)u8"手応え：C", &m_cutFeel[3], 0.0f, 1.0f, "%.2f");
 	ImGui::SliderFloat((const char*)u8"刃が止まる秒", &m_cutStuckSec, 0.1f, 1.5f, "%.2f");
 	ImGui::SliderFloat((const char*)u8"引き抜く秒", &m_cutPullSec, 0.1f, 1.5f, "%.2f");
 	ImGui::SliderFloat((const char*)u8"藁人形の揺れ：硬さ k", &m_cutParams.sway.stiffness, 300.0f, 8000.0f, "%.0f");	// 大=速く小さく揺れる(柱が硬い)

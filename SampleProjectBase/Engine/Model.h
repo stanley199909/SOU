@@ -114,6 +114,8 @@ public:
 	void SetNodeFilter(NodeFilter mode, const char* nodeName) { SetNodeFilter(mode, std::vector<std::string>{ nodeName ? nodeName : "" }); }
 	// 部品が複数ノードから成る場合(例: 扉=門板+鉄具+裏板)。どれかの名前で始まるノードを部品とみなす。
 	void SetNodeFilter(NodeFilter mode, std::vector<std::string> nodeNames) { m_nodeFilter = mode; m_nodeFilterNames = std::move(nodeNames); }
+	// 指定した部品を、その部品の高さ × heightFraction だけ下げて読む(焼き込みの前)。別の部品と面がぴったり重なる(Zファイティング)時の修正
+	void SetNodeSink(std::vector<std::string> nodeNames, float heightFraction) { m_sinkNames = std::move(nodeNames); m_sinkFraction = heightFraction; }
 	bool Load(const char* file, float scaleBase = 1.0f, bool flip = false, bool simple = false);
 	void LoadAnimation(const char* FileName, const char* Name, bool flip);
 	void Draw(int texSlot = 0);
@@ -156,6 +158,8 @@ private:
 private:
 	NodeFilter  m_nodeFilter = NodeFilter::None;				// 部品の切り出し(SetNodeFilter)
 	std::vector<std::string> m_nodeFilterNames;
+	std::vector<std::string> m_sinkNames;	// SetNodeSink
+	float m_sinkFraction = 0.0f;
 	Assimp::Importer* importer = nullptr;					// assimpの設定
 	const aiScene* m_pScene = nullptr;						// ロード済みモデル情報
 	static std::shared_ptr<VertexShader> m_defVS;			// 頂点シェーダー

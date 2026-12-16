@@ -1,0 +1,11 @@
+self 0 volume 0.009234175577129468
+Torso surface clearance mm 15.0677
+arm -1 surface clearance mm 29.9955
+arm 1 surface clearance mm 30.0031
+Hips surface clearance mm 68.5115
+Head surface clearance mm 51.4676
+Blender 5.1.0 Beta (hash 79ee6b5f9ffe built 2026-02-28 02:47:06)
+OBJ import of 'Medieval_Combat_Dummy.obj' took 9.89 ms
+OBJ import of 'Breastplate.obj' took 4.16 ms
+
+Blender quit

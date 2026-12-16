@@ -283,6 +283,11 @@ private:
 	void  StationView(Station s, DirectX::XMFLOAT3& eye, DirectX::XMFLOAT3& target);	// 工位の視点と注視点
 	void  ApplyWorkCamera();						// 金床以外の工位の固定カメラ
 	float ShakeOffsetY() const;						// 衝撃の縦揺れ(m_shake の減衰振動。金床カメラと工位カメラで共用)
+	float ShakeOffsetX() const;						// PERFECT の横揺れ(m_shakeSide の減衰振動。金床カメラ。カメラの右方向へ)
+	float m_shakeSide = 0.0f;						// 横揺れの残り(PERFECT で m_perfectSideShake、m_shake と同じ速さで減る。この回の状態)
+	float m_perfectSideShake = 1.0f;				// PERFECT の横揺れの大きさ(0 = 無し。F5)
+	static constexpr float CAM_SHAKE_SIDE_AMP  = 0.045f;	// 横揺れの振幅(m)。縦(CAM_SHAKE_AMP)より少し小さい
+	static constexpr float SHAKE_SIDE_OSC_FREQ = 31.0f;	// 横揺れの振れの速さ(縦の 42 と違う値 = 縦横が揃わず、ぶれて見える)
 
 	//--- 炉(加熱)。ニュートンの冷却(加熱)則: 鉄の温度は「火の温度」へ指数的に近づく。
 	//      dT/dt = k * (T_fire - T)   →  1フレームの厳密解: T += (T_fire - T) * (1 - exp(-k*dt))
@@ -386,6 +391,7 @@ private:
 		float life;		// 出ている秒
 		float scale;	// 大きさ・明るさの倍率(仕上がった瞬間 = 1 / 時々のきらめき = 小)
 		bool  atWheel;	// true = 砥石に当たっている側の刃先 / false = カメラに近い側の刃先
+		bool  atHammer = false;	// true = 鎚の頭に付いて動く(溜めが PERFECT に届いた合図。seg/lenT/atWheel は使わない)
 	};
 	std::vector<Glint> m_glints;					// 今出ている光芒
 	float m_twinkleTimer = 0.0f;					// 次の「時々のきらめき」までの秒
@@ -669,6 +675,7 @@ private:
 	const char* m_promptLabel = "";				// 「E」の下の一言(最後に注視した物件の文言。PromptLabel)
 	float m_promptLambda = 12.0f;				// フェードの速さ(Damp率, 1/秒)
 	float m_lookPad      = 0.12f;				// 視線判定の箱を膨らませる量(細い鉄でも狙える様に)
+	static constexpr float DOOR_PROMPT_HEIGHT = 0.9f;	// 扉の E の印を出す高さ(扉の下端から, m)= 取っ手の辺り。目の高さ 1.45 より下 = 画面の下寄りに出る
 	bool  InteractEnabled(const Interactable& it) const;	// 今この互動ができる状況か(例: 鉄は手に持っていない時だけ掴める)
 	int   InteractPriority(const Interactable& it) const;	// 視線が複数に当たった時の優先度(鉄は工位の箱の中にあるので鉄を優先)
 	const char* PromptLabel(const Interactable& it) const;	// 「E」の下に出す一言(何が起きるか)
@@ -1052,6 +1059,8 @@ private:
 	bool  ShowGoalLine()     const { return m_difficulty != Difficulty::Meister; }		// 一言の目標(今何をするか)を出すか
 	bool  LessonsAllowed()   const { return m_difficulty != Difficulty::Meister; }		// 課(チュートリアル・救急)を出してよいか
 	bool  ColdHitPenalized() const { return m_difficulty != Difficulty::Apprentice; }	// 冷打で打撃の品質を下げるか(見習い = 下げない)
+	bool  TrackerAlwaysShown() const { return m_difficulty == Difficulty::Apprentice; }	// 工程リストを Tab 無しでいつも出すか(見習い = 出す)
+	bool  GuideNeverStops()  const { return m_difficulty == Difficulty::Apprentice; }	// 行き先の工位にいない間も、押すボタンと行き先を案内し続けるか(2026-12-16 ユーザー: 見習いは最後まで止めない)
 	const char* DifficultyName() const;			// 記録用の名前(playtest_log)
 	//    Guided(ガイド付き。2026-10-27, 10-23 試遊の要望): 通常の一通りを、チュートリアルの課(教える順・覚えた合図)付きで遊ぶ
 	//    = m_tutorial かつ課程なし(m_courseIdx = -1)。新しい教え方は作らず、チュートリアルの仕組みをそのまま使う
@@ -1386,6 +1395,21 @@ private:
 	bool  m_heatSndOn = false;		// 加熱(R長押し)の持続音が鳴っているか(ループ開始/停止の管理用)
 	float m_shake     = 0.0f;		// 打撃時の揺れ
 	float m_coldBuzzAt    = -1000.0f;	// 最後に冷打した時刻(m_time)。冷打の震え(ShakeOffsetY)の起点。ResetRunState で戻す
+	// 冷打の弾かれ(2026-12-16 ユーザー: モンハンの「弾かれ」を参考に、冷打の後しばらく何もできない = 誤りがはっきり分かる)。
+	//   硬い鉄に鎚が弾き返され、腕ごと肩の方(上・手前)へ放り上げられる → ゆっくり下ろして構え直す。
+	//   その間は打つ・裏返す・離れるが全部できない(inputOn)。旧版の細かい震え(13 Hz)は「痙攣」に見えたので廃止(2026-12-16 ユーザー)。
+	float m_coldStunSec   = 2.0f;	// 動けない秒(F5)
+	float m_coldStunKick  = 1.2f;	// 冷打の跳ね返り(restitutionColdHit)を何倍にするか(F5)
+	float m_coldStunThrow = 0.9f;	// 錘頭が上・手前へ放り上げられる角度(rad, F5)
+	float m_coldStunBack  = 0.12f;	// 鎚が手前(鉄匠側)へ引き戻される距離(m, F5)
+	float m_coldStunRaise = 0.15f;	// 鎚が上へ持ち上がる高さ(m, F5)
+	float m_coldStunSide  = 0.7f;	// 弾かれた瞬間の画面の横揺れ(m_shakeSide, F5)
+	static constexpr float  COLD_STUN_IN_SEC = 0.12f;	// 放り上げられるまで(一瞬 = 弾かれた勢い)。残りの時間をかけてゆっくり下ろす
+	static constexpr Rumble RUMBLE_COLD_NUMB = { 0.2f, 0.45f, 0.0f, 0.35f };	// 痺れ(ずっと。残りの割合を掛ける): 細かい錘 + 握っている指(RT)
+	float m_coldStunAt = -1000.0f;	// 最後に弾かれた時刻(m_time)。ResetRunState で戻す
+	bool  ColdStunned() const { return m_time - m_coldStunAt < m_coldStunSec; }
+	float ColdStunWeight() const;	// 鎚が放り上げられている度合い 0..1(一瞬で 1 → ゆっくり 0)
+	float ColdStunLeft() const { return ColdStunned() ? 1.0f - (m_time - m_coldStunAt) / m_coldStunSec : 0.0f; }	// 残りの割合 1 → 0
 	float m_coldBuzzPower = 0.0f;		// その冷打の力(0..1)
 
 	//--- 打撃フィードバック(ポップアップ文字)
@@ -1546,7 +1570,9 @@ private:
 	Station     m_guideGoal = Station::Anvil;		// 今向かうべき工位(目印の行き先)
 	float       m_guideChangedAt = -1000.0f;		// 案内文が変わった時刻(m_time)。淡入に使う
 	void  UpdateGuide();							// 状況から m_guideText / m_guideGoal を決める(毎フレーム, Update)
-	const char* GuideFor(Station& goal) const;		// その判定本体(優先度の高い状況から順に見る)
+	const char* GuideFor(Station& goal) const;		// その判定本体: 工程の文(GuideForStep) + 見習いは「どう動くか」(MoveHint)
+	const char* GuideForStep(Station& goal) const;	// 工程と状況から「今何をするか」と行き先(優先度の高い状況から順に見る)
+	const char* MoveHint(Station goal) const;		// 行き先の工位にいない時の「ボタン + 行き先」(見習いだけ。無ければ nullptr)
 	void  DrawStepTracker();						// 画面左: 工程リスト(済=●/今=強調/未=○)。クエストトラッカー
 	//    工程リストの各行の「済」状態。済は一度きりではなく「今も成り立っているか」で毎フレーム判定する
 	//    (例: 鍛造中に鉄が冷めた → 「加熱」の行は済でなくなる)。
@@ -1895,7 +1921,8 @@ private:
 	// 裏返し(金床/砥石)が終わって刃が置かれた「コトン」
 	static constexpr Rumble RUMBLE_FLIP              = { 0.4f, 0.15f, 0.0f, 0.0f };
 	static constexpr float  RUMBLE_FLIP_SEC          = 0.10f;
-	void  PulseStrike(float power, float heat);	// 打撃の震動(溜めた力 × 温度で強さと音色を決める)
+	struct StrikeFeel;	// 打撃の手応えの3段(下で定義)
+	void  PulseStrike(float power, float heat, const StrikeFeel* feel = nullptr);	// 打撃の震動(溜めた力 × 温度で強さと音色を決める。feel = 成形できた打撃の3段の強さ)
 
 	//--- 温度パラメータ(加熱速度は上の COAL_HEAT_RATE / BELLOWS_HEAT_RATE)
 	// 打撃CDは調整しやすいようメンバー変数(m_strikeCDMax)。自然冷却速度は m_forging.coolRate
@@ -1950,6 +1977,69 @@ private:
 	static constexpr float GROOVE_QUALITY_BONUS = 0.20f;	// リズム時の品質ボーナス
 	static constexpr int   SCORE_PER_QUALITY = 100;	// 品質1.0あたりの得点
 	static constexpr float POPUP_LIFE = 0.8f;		// 打撃フィードバック文字の表示時間(秒)
+	//--- 打撃の手応えの3段(2026-12-16 ユーザー: WEAK / GOOD / PERFECT の差をはっきり。旧は溜めの量で連続的に少し変わるだけ=文字以外ほぼ同じ)。
+	//    鉄を成形できた打撃(Shaped)だけに使う。冷打・熱すぎ・完成済みは今まで通り。F5「打撃の手応え」、forge_tuning.txt "strikefeel"
+	enum StrikeTier { TIER_WEAK, TIER_GOOD, TIER_PERFECT, TIER_COUNT };
+	struct StrikeFeel
+	{
+		float shake;	// 画面の縦揺れ(m_shake。1 = 一番大きい)
+		float rumble;	// 手柄の震動の強さ(倍。1 = 満)
+		float sparks;	// 火花の量と勢い(倍)
+		float volume;	// 金床音の大きさ
+	};
+	StrikeFeel m_strikeFeel[TIER_COUNT] = {
+		{ 0.25f, 0.35f, 0.45f, 0.55f },	// WEAK: 打ち込めていない = 小さく軽い
+		{ 0.65f, 0.75f, 1.00f, 0.85f },	// GOOD: 今までの手応えに近い
+		{ 1.00f, 1.00f, 1.80f, 1.00f },	// PERFECT: 一番大きい + ヒットストップ + 雷 + 澄んだ余韻
+	};
+	float m_perfectHitstop = 0.06f;	// PERFECT の瞬間、鎚が鉄に食い込んだまま止まる秒(ヒットストップ)
+	float m_forgeHitstop   = 0.0f;	// 残りのヒットストップ秒(この回の状態。ResetRunState で戻す)
+	StrikeTier TierOf(float power) const { return power > POWER_PERFECT ? TIER_PERFECT : (power > POWER_GOOD ? TIER_GOOD : TIER_WEAK); }
+	// 溜めが PERFECT に届いた合図(2026-12-16 ユーザー: どうすれば PERFECT か自分でも分からない)。
+	//   放せば PERFECT になる溜めに達した瞬間、鎚の頭がキラッと光り「キン」。判定は打撃と同じ式(TierOf(ImpactPower(ImpactSpeedFor)))= ずれない
+	bool  m_chargeReady = false;	// 今の溜めで合図を出したか(溜め直す毎に戻す)
+	static constexpr float CHARGE_READY_GLINT_SEC   = 0.35f;	// 鎚の頭の光芒が出ている秒
+	static constexpr float CHARGE_READY_GLINT_SCALE = 0.8f;		// 光芒の大きさ(研ぎの仕上がり = 1)
+	static constexpr float CHARGE_READY_VOLUME      = 0.8f;		// 「キン」の大きさ
+	bool  ChargeIsPerfect() const;	// 今放せば PERFECT か
+
+	//--- PERFECT の雷(2026-12-16 ユーザー: 鎚から刃へ雷が流れる = 気持ちいい + PERFECT を狙わせる。参考 God of War の雷の鎚)。
+	//    プロシージャルな稲妻(中点変位法 midpoint displacement)を、カメラを向く光の帯(加算)で描く。貼图なし。StrikeLightning.cpp
+	//    鎚の頭 → 打った所へ数本 + 打った所から刃の両端へ這う 2 本(這う長さは時間で伸びる)。形は BOLT_FLICKER_SEC ごとに作り直す(ちらつき)。
+	struct LightningBolt
+	{
+		std::vector<DirectX::XMFLOAT3> pts;	// 折れ線(ワールド)
+		float width;						// 帯の太さ(m)
+		float bright;						// 明るさ(倍)
+	};
+	std::vector<LightningBolt> m_bolts;		// 今の形
+	float m_boltAt = -1000.0f;				// 雷が出た時刻(m_time)。負 = 出ていない
+	float m_boltShapedAt = -1000.0f;		// 最後に形を作り直した時刻
+	DirectX::XMFLOAT3 m_boltStrike = { 0,0,0 };				// 打った所(鉄の上面)
+	DirectX::XMFLOAT3 m_boltAxis = { 0,0,1 };				// 刃の長手の向き(ワールド, 長さ1)
+	float m_boltReach[2] = {};								// 打った所から刃の両端までの距離(m)
+	std::shared_ptr<MeshBuffer> m_boltMesh;					// 光の帯(毎フレーム頂点を書き換える)
+	std::vector<Vertex> m_boltVtx;
+	float m_boltLife      = 0.40f;	// 雷が見えている秒(F5)
+	float m_boltCrawlSec  = 0.18f;	// 刃の端まで這い切る秒(F5)
+	float m_boltWidth     = 0.010f;	// 主の稲妻の帯の太さ(m, F5)
+	float m_boltIntensity = 4.0f;	// 明るさ(倍。>1 = ブルームで光る, F5)
+	float m_boltVolume = 0.8f;	// 雷の音(SE_BOLT)の大きさ(F5)
+	static constexpr float BOLT_FLICKER_SEC   = 0.035f;	// 形を作り直す間隔(秒)= ちらつきの速さ
+	static constexpr int   BOLT_HAMMER_COUNT  = 3;		// 鎚の頭 → 打った所の稲妻の本数
+	static constexpr float BOLT_HAMMER_SPREAD = 0.035f;	// 鎚の側の始点の散らばり(m。頭のあちこちから出る)
+	static constexpr int   BOLT_DEPTH         = 5;		// 中点変位の段数(2^段 の折れ)
+	static constexpr float BOLT_JAGGED        = 0.18f;	// 最初の段のずれ(線の長さ比)。段ごとに半分
+	static constexpr float BOLT_ALONG_LIFT    = 0.004f;	// 刃の上を這う稲妻を鉄の上面からこれだけ浮かす(m。面に埋もれない)
+	static constexpr float BOLT_BRANCH_CHANCE = 0.5f;	// 主の稲妻1本に枝が付く確率
+	static constexpr float BOLT_BRANCH_LEN    = 0.35f;	// 枝の長さ(主の長さ比)
+	static constexpr float BOLT_BRANCH_WIDTH  = 0.55f;	// 枝の太さ(主の比)
+	static constexpr int   BOLT_MAX_SEGMENTS  = 512;	// 1フレームの帯の折れの数の上限(頂点バッファの大きさ)
+	static const DirectX::XMFLOAT3 BOLT_COLOR;			// 青白(StrikeLightning.cpp)
+	DirectX::XMFLOAT3 HammerHeadWorld();				// ハンマーの頭の中心(ワールド。描画と同じ反冲込みの姿勢)
+	void  SpawnStrikeLightning();					// PERFECT の瞬間(DoStrike)
+	void  UpdateStrikeLightning();					// 毎フレーム: 形の作り直し・寿命
+	void  DrawStrikeLightning();					// 加算の光の帯
 
 	//--- 結果評価(S/A/B/C): 完成度・打撃品質を1本の「出来栄え」0..1へ合成し、閾値で等級化。
 	//    「注定成形」ゲームなので形は必ず完成に近づく→評価は「どれだけ綺麗に打てたか」を主にする。
@@ -1977,7 +2067,8 @@ private:
 	//   2026-11 審査会: 藁人形は一列に3体(達成感 = 何体斬れたか。2026-11-30 ユーザー: 4体は不具合が出やすいので3体へ)。手前の1体目が m_cutPosXZ、残りはその後ろへ並ぶ。
 	static constexpr int   CUT_DUMMY_COUNT = 3;		// 一列の藁人形の数
 	static constexpr float CUT_ROW_SPACING = 1.0f;	// 前後の藁人形の間(m)。斬られた上半分が落ちる場所を空ける
-	static constexpr float CUT_ROW_JOG     = 0.12f;	// 偶数番目(2体目)を横へずらす量(m)= 後ろの頭が見える。斬る面は水平前方なので一太刀は全員に届く
+	static constexpr float CUT_ROW_JOG     = 0.10f;	// 1体ごとに同じ向きへ横へずらす量(m)= 列は斜めの一直線(2026-12-16 ユーザー: 互い違いは不揃いに見えた)。
+	                                                	//   後ろの頭が見える幅(頭の半幅 0.13)と、縦斬りでも3体目まで届く幅(胴の半幅 0.23 > 2 × 0.10)の間
 	static constexpr int   CUT_ARMORED_DUMMY = CUT_DUMMY_COUNT - 1;	// 鋼の鎧を着せる藁人形(列の一番奥 = 最後の関門)
 	CutTarget::PartDef BreastplateDef() const;		// 鎧の模型が届くまでの代わり: 胴の前の薄い鋼の箱
 	CutTarget m_cutTargets[CUT_DUMMY_COUNT];		// この列の藁人形
@@ -1995,6 +2086,10 @@ private:
 	float m_cutSlashTilt = 0.95f;			// 斬撃の斜めの傾き(rad。0 = 水平に薙ぐ / π/2 = 真上から)。Zornhau = 急な斜め
 	float m_cutStandDist = 1.5f;			// 構える位置: 藁人形の柱から何 m 手前に立つか(近すぎると構えた剣が藁人形に入る。2026-10-21 F5)
 	float m_cutHitstopCut   = 0.18f;		// 当たった瞬間に試し切りの全てが止まる秒(ヒットストップ): 斬り抜けた時(F5)。0.12 では感じ取れなかった(2026-11-10)
+	//--- 試し切りの手応えの差(2026-12-16 ユーザー: 良く斬れる剣ほど利落に)。剣の等級ごとの倍率を、斬った瞬間の震動・画面の揺れ・
+	//    視点の振れ・視界の詰まり(FOV)に掛ける。S が一番強い(今までの満の手応え)= 下の等級ほど鈍く軽い。F5「試し切り」、forge_tuning "cutfeel"
+	float m_cutFeel[4] = { 1.0f, 0.8f, 0.6f, 0.5f };	// S / A / B / C
+	float CutFeelScale() const;	// 今の剣の倍率(チュートリアルの練習 = S)
 	float m_cutHitstopStuck = 0.28f;		// 〃 刃が止まった時(長く止める=藁に止められた重さ)(F5)
 	float m_swordRecoil    = 0.0f;			// 当たった反動で手が押し戻された量(m)。ばね-ダンパで戻る(鎚・藁人形と同じ)
 	float m_swordRecoilVel = 0.0f;			// その速さ(m/s)

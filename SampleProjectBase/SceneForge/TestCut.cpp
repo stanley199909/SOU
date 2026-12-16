@@ -93,7 +93,10 @@ namespace
     const char* const ARMOR_MODEL = "Assets/Model/TestCut/breastplate/Breastplate";
     const char* const ARMOR_TEX   = "Assets/Model/TestCut/breastplate/Breastplate_BaseColor.png";
     const char* const ARMOR_KEY   = "CutArmor";   // PropMaterials
-    const MeshSlicer::CapUv CAP_STEEL = { XMFLOAT2(0.24f, 0.72f), 0.05f };   // a large plain steel island of the baked image (lower left)
+    // lift 1 mm: the fitted plate still passes through the straw torso in places (2026-12-16: 377 torso edges cross the
+    //   steel, the arm stubs through its sides) -> where the two cut faces overlap, the steel one must win (no flicker)
+    const float CAP_STEEL_LIFT = 0.001f;
+    const MeshSlicer::CapUv CAP_STEEL = { XMFLOAT2(0.24f, 0.72f), 0.05f, CAP_STEEL_LIFT };   // a large plain steel island of the baked image (lower left)
 
     const float PLACE_DISTANCE = 1.6f;    // F4 "Place in front of me": metres ahead of the player
 
@@ -515,11 +518,11 @@ void SceneForge::ResetCutSwing()
 //    player stands (the player always stands in front of the first one, see SetupStationView).
 XMFLOAT3 SceneForge::CutDummyFoot(int i)
 {
-    // Straight back from the first one, every other one jogged a little sideways (CUT_ROW_JOG) so the heads behind
-    // can be seen. The cut plane runs level-forward (PlanStrike), so a row straight behind is crossed at the aimed
+    // Straight back from the first one, each one stepped the same way sideways (CUT_ROW_JOG): the row is one tidy
+    // diagonal line (2026-12-16; the old zig-zag looked untidy from the side) and the heads behind can be seen. The cut plane runs level-forward (PlanStrike), so a row straight behind is crossed at the aimed
     // height all along: aim at the first torso and the cut reaches all four (if the sword is good enough).
     const float back = CUT_ROW_SPACING * (float)i;
-    const float side = (i % 2) ? CUT_ROW_JOG : 0.0f;
+    const float side = CUT_ROW_JOG * (float)i;
     const float s = sinf(m_cutYaw), c = cosf(m_cutYaw);   // front = (s, 0, c) points at the player; its side = (c, 0, -s)
     return XMFLOAT3(m_cutPosXZ[0] - s * back + c * side, CutGroundY(), m_cutPosXZ[1] - c * back - s * side);
 }
@@ -773,7 +776,7 @@ void SceneForge::UpdateTestCut(float tick)
         m_cutPracticeResetAt = -1.0f;
         m_fade.Transition([this] {
             ResetTestCut();
-            Say((const char*)u8"もう一度。（Escで終える）", VOICE_COL);
+            Say((const char*)u8"もう一度。（{Pause}で終える）", VOICE_COL);
         });
     }
 }
@@ -1061,7 +1064,7 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
     // hit stop: everything of the test cut holds still for a moment -- the blade, the dummy, the falling
     // half, the straw bits (TestCutTimeScale is 0) -- while the camera shakes. 2026-11-10 F5: freezing only
     // the blade did not read as a stop at all.
-    if (m_slashHitstop > 0.0f) { Haptics::Hold(RUMBLE_HITSTOP_HOLD); m_slashHitstop -= tick; return; }   // the pad stays at full while everything stands still
+    if (m_slashHitstop > 0.0f) { Haptics::Hold(ScaleRumble(RUMBLE_HITSTOP_HOLD, CutFeelScale())); m_slashHitstop -= tick; return; }   // the pad stays at full while everything stands still
 
     switch (m_slashPhase)
     {
@@ -1352,10 +1355,11 @@ void SceneForge::ApplyStrike()
         m_particles.SpawnStraw(ri.entry, sw, STRAW_SPREAD, STRAW_CUT, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
         push(m_cutTargets[i], CUT_IMPULSE, ri.entry);   // the stump rocks
     }
+    const float feel = CutFeelScale();   // the sword grade: a better sword cuts with a fuller, crisper punch (2026-12-16 user)
     if (severedAny)   // cut in two: the punch (the count lands as the banner when the cut is over, FinishTestCut)
     {
-        m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_SEVER);
-        Haptics::Pulse(RUMBLE_SEVER, RUMBLE_SEVER_SEC);
+        m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_SEVER * feel);
+        Haptics::Pulse(ScaleRumble(RUMBLE_SEVER, feel), RUMBLE_SEVER_SEC);
         Audio::PlayAt(Audio::SE_CUT_SEVER, m_plan.aim.point, SEVER_VOLUME);
         Audio::PlayAt(Audio::SE_CUT_PIANG, m_plan.aim.point, SEVER_PIANG_VOLUME, SEVER_PIANG_PITCH);
     }
@@ -1369,10 +1373,10 @@ void SceneForge::ApplyStrike()
         if (sGrade) { m_cutSlowmo = S_SLOWMO_SEC; m_cutSlowmoScale = S_SLOWMO_SCALE; }
         XMStoreFloat3(&m_recoilDir, XMVectorNegate(XMLoadFloat3(&sw)));   // knocked back against the swing
         m_swordRecoilVel = sGrade ? 0.0f : RECOIL_KICK_CUT;
-        m_shake = fmaxf(m_shake, CUT_SHAKE);
-        m_cutKick = XMFLOAT2(m_slashDir.x * KICK_CUT, m_slashDir.y * KICK_CUT);   // the view follows the blade through
-        m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_CUT);
-        Haptics::Pulse(RUMBLE_CUT, RUMBLE_CUT_SEC);
+        m_shake = fmaxf(m_shake, CUT_SHAKE * feel);
+        m_cutKick = XMFLOAT2(m_slashDir.x * KICK_CUT * feel, m_slashDir.y * KICK_CUT * feel);   // the view follows the blade through
+        m_cutFovPunch = fmaxf(m_cutFovPunch, FOV_PUNCH_CUT * feel);
+        Haptics::Pulse(ScaleRumble(RUMBLE_CUT, feel), RUMBLE_CUT_SEC);
         return;
     }
 
@@ -1383,9 +1387,9 @@ void SceneForge::ApplyStrike()
     m_slashHitstop = m_cutHitstopStuck;
     XMStoreFloat3(&m_recoilDir, XMVectorNegate(XMLoadFloat3(&sw)));
     m_swordRecoilVel = RECOIL_KICK_STUCK;
-    m_shake = fmaxf(m_shake, STUCK_SHAKE);
-    m_cutKick = XMFLOAT2(m_slashDir.x * KICK_STUCK, m_slashDir.y * KICK_STUCK);
-    Haptics::Pulse(RUMBLE_STUCK, RUMBLE_STUCK_SEC);
+    m_shake = fmaxf(m_shake, STUCK_SHAKE * feel);
+    m_cutKick = XMFLOAT2(m_slashDir.x * KICK_STUCK * feel, m_slashDir.y * KICK_STUCK * feel);
+    Haptics::Pulse(ScaleRumble(RUMBLE_STUCK, feel), RUMBLE_STUCK_SEC);
     Audio::PlayAt(Audio::SE_CUT_BITE, r.stop, BITE_VOLUME);
     m_particles.SpawnStraw(r.stop, back, STRAW_SPREAD, STRAW_STUCK, STRAW_SPEED_MIN, STRAW_SPEED_MAX, CutGroundY());
     m_trailHead  = m_plan.thetaStop;             // the streak stops where the blade did
@@ -1610,4 +1614,17 @@ void SceneForge::PlaceCutTargetInFront()
     m_cutPosXZ[1] = foot.z + cosf(yaw) * PLACE_DISTANCE;
     m_cutYaw = yaw + XM_PI;   // facing the player
     ResetTestCut();
+}
+
+//--- The sword's feel scale for the test cut (m_cutFeel by grade; the tutorial cuts like an S sword).
+float SceneForge::CutFeelScale() const
+{
+    if (CutPractice()) return m_cutFeel[0];
+    switch (GradeLetter())
+    {
+    case 'S': return m_cutFeel[0];
+    case 'A': return m_cutFeel[1];
+    case 'B': return m_cutFeel[2];
+    default:  return m_cutFeel[3];
+    }
 }
