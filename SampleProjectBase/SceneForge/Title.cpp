@@ -43,12 +43,18 @@ void SceneForge::ResetTitleStage()
 //    ② 真っ黒の瞬間(StartFromTitle): ゲームを開始し、工位へ入る過渡をその場で終わらせる(黒の裏で工位の視点に居る)。
 //    ③ 黒幕が上がる = もう工位の視点。到着時に UpdateModeTrans が FinishIntro を呼ぶ。
 //    BGM は決定の瞬間からクロスフェード: タイトル BGM 1→0 / ゲーム BGM 0→1 を、黒幕が下りて上がり切るまで(UpdateIntro)。
+//    開場(Opening.cpp)は起動時に1回だけ流す(ロゴ → 開場 → タイトル)= ここでは流さない。いつも直接金床へ。
 void SceneForge::BeginIntro()
 {
 	m_introPhase = IntroPhase::LogoFade;
 	m_introTimer = 0.0f;
 	Audio::Play(Audio::SE_TITLE_FADE, TITLE_FADE_SE_VOLUME);
 	m_fade.Transition([this] { StartFromTitle(); }, m_introFadeSec);
+	StartPlayBgmCrossfade();
+}
+
+void SceneForge::StartPlayBgmCrossfade()
+{
 	// ゲーム BGM を音量 0 で鳴らし始める。2 曲(Crusade / Five Armies)から遊ぶ毎にランダムに1曲(1回の遊びの中は同じ曲をループ)
 	const Audio::SoundId PLAY_BGMS[] = { Audio::BGM_PLAY, Audio::BGM_PLAY_2 };
 	// rand() は srand していないので起動の度に同じ順になる → 起動毎に違う種を取る乱数(random_device)で選ぶ
@@ -109,7 +115,8 @@ void SceneForge::ApplyTitleCamera()
 	if (!cam) return;
 	XMFLOAT3 eye(m_titleCamPos[0], m_titleCamPos[1], m_titleCamPos[2]);
 	XMFLOAT3 look(m_titleCamLook[0], m_titleCamLook[1], m_titleCamLook[2]);
-	TitleShotFrame(eye, look);	// 矮人が居れば鏡頭の位置で上書き
+	if (m_introPhase == IntroPhase::Opening) OpeningCamera(eye, look);	// 開場の鏡頭(Opening.cpp)
+	else TitleShotFrame(eye, look);	// 矮人が居れば鏡頭の位置で上書き
 	cam->SetFovY(m_camFov);
 	cam->SetPos (eye);
 	cam->SetLook(look);

@@ -144,6 +144,17 @@
   ※ タイトルの右腕の振り・握りは動作でなくコード(二関節の IK + 鎚のばね-ダンパの物理 + 指の曲げ。SceneForge/Dwarf.cpp)
   ※ 2026-12-02 に一時使った "Warrior Idle" は右手を開く為やめた(ファイルは削除)
 
+- 矮人の動作 "Walking" (Adobe Mixamo, mixamo.com。2026-12-18 使用者が入手)
+  License: Mixamo の利用規約。ゲームに組み込んで使うのは可、動作のファイル単体の再配布は不可
+  使用箇所: 開場で矮人が外から裏口へ歩いて入る (Assets/Model/Dwarf/anim_walk.fbx。元のファイル名 Walking.fbx、加工なし)
+            回転だけ借りて矮人の骨に当てる(リターゲット)。前へ進む位置と速さはコード(足の振れ幅から求める。SceneForge/Opening.cpp)
+
+- 鶏の鳴き声「ニワトリの鳴き声1」— 効果音ラボ (Sound Effect Lab) 動物カテゴリ (https://soundeffect-lab.info/sound/animal/。2026-12-18 使用者が入手)
+  ライセンス: 効果音ラボ利用規約 — 商用利用無料・クレジット表記不要 (https://soundeffect-lab.info/agreement/)。感謝を込めて記載
+  使用箇所: 開場の最初の黒で鳴く鶏 (SE_OPENING_ROOSTER, Assets/Sound/SE/opening_rooster.wav)
+  加工: モノラル化 / 44.1 kHz / 16-bit PCM WAV 化のみ (長さ 2.6 秒はそのまま)
+  原本: Assets/Sound/SE/_source/Rooster/ニワトリの鳴き声1.mp3 (同じ時に入手した 2, 3 も保存。今は未使用)
+
 ※ CC BY の表記は、ゲーム内では結果画面の下端に出している (HUD.cpp DrawResultUI)。動画・作品集では概要欄に書く。
 
 ■ 自作 / 生成した素材 / Made for this project
@@ -157,6 +168,10 @@
 - 旧刀身 (ChatGPT で生成) = 2026-10-29 に LongSword の刀身へ差し替え。未使用 (Assets/Model/weapon/old_chatgpt_blade/ に保管)
 - 操作の案内の図 (Assets/UI/Lessons/v2/lesson_*.png): ChatGPT の画像生成で作成し、程序で背景を抜いて縮小
   2026-10-27 第4批を追加: 焼き戻し (lesson_temper_*) / 試し切り (lesson_slash_*)。依頼の仕様は REQUEST_batch4_temper_slash.md
+- 工房のロゴ = 鎚を担いだ倉鼠 (Assets/Ui/Logo/studio_hamster.png, 2026-12-18): ChatGPT の画像生成で作成 (透明背景)。
+  起動時の最初の札 (Opening.cpp UpdateSplash)。768 px へ縮小 (Lanczos) のみ。原本 = Assets/Ui/Logo/_source_studio_hamster.webp
+  同日、ChatGPT の画像編集で鎚を直した版へ差し替え (柄を一直線・頭を垂直に)。旧版 = _source_studio_hamster_v1_bent_handle.webp (未使用)
+  ※ ネットの梗図は参考に渡していない (言葉の説明だけで生成)
 - 羊皮紙の画像 (Assets/Ui/parchment*.png 等): ネットで見つけた画像を ChatGPT で加工
   ※ 元画像の作者・ライセンスが不明。外部に配布・公開する前に、CC0 の素材か一から生成した物に差し替えること。
 

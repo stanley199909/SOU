@@ -422,8 +422,10 @@ void SceneForge::Init()
 
 	Strike();	// 開始直後から火花を出す
 	// ロード完了後にここで音を開始(起動途中でBGMが鳴らないように Main から移動)
-	// 起動はタイトル状態 → タイトルBGM(工場環境音)をループ。
-	Audio::PlayLoop(Audio::BGM_TITLE, TITLE_BGM_VOLUME);
+	// 起動: ロゴ → 注意 → 開場 → タイトル(2026-12-18)。タイトル BGM は開場が終わってタイトルへ入る時に鳴らす(EndOpening)。
+	//   開場を切っている時(F5。調整・試遊の時短)は今まで通り、すぐタイトル + タイトルBGM(工場環境音)をループ。
+	if (m_openingOn) BeginSplash();
+	else             Audio::PlayLoop(Audio::BGM_TITLE, TITLE_BGM_VOLUME);
 }
 
 void SceneForge::Uninit()
@@ -498,6 +500,7 @@ void SceneForge::ResetRunState()
 	if (m_burnSndOn)  { Audio::Stop(Audio::SE_BURN_LOOP);  m_burnSndOn  = false; }
 	if (m_grindSndOn) { Audio::Stop(Audio::SE_GRIND_LOOP); m_grindSndOn = false; }
 	m_modeTrans = ModeTrans::None;	// 走動⇔工位の移動アニメも解除
+	m_swordWallLift = 0.0f;			// 剣の壁よけの起こし具合
 	m_gripHavePrev = false;			// タイトルの矮人の握り: 前のフレームの肘を忘れる(最初のフレームは連続性なしで選ぶ)
 	m_doorRoute = false; m_doorRouteOpened = false;	// 扉を通る道も
 	m_focus = -1; m_promptAlpha = 0.0f;	// 互動の状態も初期化
@@ -2631,7 +2634,19 @@ void SceneForge::Update(float tick)
 
 
 	// タイトル中は金床で鎚が自動で打ち続ける(振りかぶり→打撃→跳ね返り、火花+金床音。Title.cpp)
-	if (m_state == GAME_TITLE) { UpdateTitleHammer(tick); UpdateDwarf(tick); UpdateTitleShot(tick); }	// タイトル: 鎚と矮人の動作
+	if (m_state == GAME_TITLE)
+	{
+		// 開場(Opening.cpp)の間: 矮人は外を歩く = 金床の自動打撃と標題の鏡頭は止める(黒も開場が受け持つ)
+		// 起動の札(Splash)の間: 真っ黒の上にロゴ/注意だけ = 鎚の音も矮人も止める
+		const bool opening = (m_introPhase == IntroPhase::Opening);
+		if (m_introPhase == IntroPhase::Splash) UpdateSplash(tick);
+		else
+		{
+			if (opening) UpdateOpening(tick); else UpdateTitleHammer(tick);	// タイトル: 鎚と矮人の動作
+			UpdateDwarf(tick);
+			if (!opening) UpdateTitleShot(tick);
+		}
+	}
 	UpdateIntro(tick);	// SPACE 後の導入(ロゴ淡出→カメラ移動+BGM 淡出)。導入中でなければ何もしない
 
 	// 状態ごとの処理
@@ -2686,7 +2701,7 @@ void SceneForge::Draw()
 	// 鉄は置かれた工位に描く。運んでいる間は手のビューモデルとして最後に描く(DrawViewmodel。めり込み防止)。
 	// 拍子表の再生中は普通に描く(置く時、炉の中などへ入って行く鉄が道具に正しく隠れる様に)。
 	// 結算では剣は金床の上に置き直してある(StartResultStage)=いつも通り工位の置き位置に描く。
-	if (!m_carrying || SequencePlaying())
+	if ((!m_carrying || SequencePlaying()) && !SwordAsViewmodel())	// 剣を持って歩いている時も手の物として最後に描く(DrawViewmodel)
 	{
 		GpuProfiler::Scope t((const char*)u8"刀身");
 		const bool front = PushShowcaseDepth();	// 結算の展示: 場面より手前に(浮かんだ剣が金床・床にめり込まない)

@@ -1482,9 +1482,97 @@ private:
 	//      LogoFade   : 黒幕が下りる + ロゴとタイトル BGM が消える。まだタイトル(鎚は打ち続ける)。
 	//      Arrive     : 真っ黒の瞬間にゲーム開始。工位へ入る過渡は黒の裏で即座に終わる。
 	//      到着       : タイトル BGM を止め、ゲーム BGM を開始 → None(鍛打の操作開始)。
-	enum class IntroPhase { None, LogoFade, Arrive };
+	//    起動時だけの段階(2026-12-18 ユーザー: 多くのゲームの様に、起動 → ロゴ → 開場 → タイトル):
+	//      Splash     : 黒の上に、工房のロゴ → 注意(光の点滅・ヘッドホン)を順に淡入・淡出(Opening.cpp UpdateSplash)。
+	//      Opening    : 鶏が鳴く夜明けの外 → 矮人が歩いて家へ入る → 暗転 → タイトル(None)。起動の1回だけ。
+	enum class IntroPhase { None, LogoFade, Splash, Opening, Arrive };
 	IntroPhase m_introPhase = IntroPhase::None;
 	float m_introTimer = 0.0f;						// LogoFade の経過秒
+
+	//--- 開場(Opening.cpp。2026-12-18 ユーザー案)。暗転 + 鶏の声 → 夜明けの家の外が明ける → 矮人が歩いて裏口から入る → 暗転 → 金床。
+	//    位置は全部「裏口の扉」からの相対(DoorFrame)= 家や扉を動かしても構図が付いて来る。
+	//    軸 = 横(外から扉を見て右)・上・外(扉から家の外へ)。原点 = 閉じた扉の中心の真下の地面。
+	struct OpeningShot
+	{
+		float eye0[3], eye1[3];		// カメラ: 始め → 終わり(横・上・外 m)
+		float look0[3], look1[3];	// 見る所: 始め → 終わり(lookDwarf の時は使わない)
+		float sec;					// 長さ(秒)。最後の鏡頭は開場の終わりまで続く(sec はカメラが終わりに着く時間)
+		bool  lookDwarf;			// true = 歩いている矮人の頭を見る(カメラが追う)
+	};
+	static constexpr int OPENING_SHOTS = 2;
+	OpeningShot m_openShots[OPENING_SHOTS] = {
+		{ { -4.0f, 3.0f, 11.0f }, { -3.0f, 2.4f, 9.0f }, { 0.0f, 1.6f, 0.0f }, { 0.0f, 1.4f, 0.0f }, 6.0f, false },	// 1: 遠景。夜明けの家と、歩いて来る矮人
+		{ { -2.2f, 1.4f, 3.2f }, { -1.6f, 1.3f, 2.4f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, 8.0f, true },	// 2: 扉の横から、入って行く矮人を追う
+	};
+	bool  m_openingOn      = true;	// 起動時にロゴと開場を流す(F5 で切ると次の起動から直接タイトル。調整・試遊の時短用)
+	float m_openStart[2]   = { 7.0f, 2.5f };	// 矮人が歩き出す点(扉から 外 m・横 m)
+	float m_openDoorFront  = 1.0f;	// 扉の前の点(扉から外へ m)。ここで向きを変えて真っ直ぐ入る。板が掃く範囲より内なら範囲の外まで延ばす(OpeningDoorFront)
+	float m_openInside     = 2.5f;	// 入ってから歩く先(扉から家の中へ m)
+	float m_openBlackSec   = 2.0f;	// 最初の黒(鶏が鳴く)の長さ(秒)
+	float m_openFadeInSec  = 2.5f;	// 黒から外の景色が明けるまで(秒)
+	float m_openCrowAt     = 0.3f;	// 黒になってから鶏が鳴くまで(秒)
+	float m_openSunTime    = 0.03f;	// 開場の太陽(SunCycle::time01。0 = 日の出)。終わったら設定の時刻へ戻す
+	float m_openEndFadeSec = 1.2f;	// 終わりに黒くなる時間(秒)。矮人はその間も歩き続け、扉の奥へ消える
+	float m_openSpeedScale = 1.0f;	// 歩く速さの倍率。1 = 歩く動作の歩幅から求めた速さ(足が地面の上を滑らない)
+	int   m_openShotEdit   = 0;		// F5: 調整している鏡頭
+	static constexpr float OPEN_ROOSTER_VOLUME = 0.8f;
+	static constexpr float OPEN_TURN_RATE      = 5.0f;	// 曲がり角で体の向きが新しい道へ寄る速さ(1/s。指数で追う = フレームレート非依存)
+	static constexpr float OPEN_DOOR_LEAD      = 1.3f;	// 扉の前に着く「扉の開く時間 × これ」秒前に扉を開け始める = 立ち止まらずに入れる(1 より大きい = 少し余裕を持って開き切る)
+	static constexpr float OPEN_DOOR_SWING_CLEAR = 0.4f;	// 外へ開く板が掃く範囲(板の幅)から、さらに空ける距離(m)= 矮人の体の半分ほど
+	static constexpr float OPEN_SKIP_HINT_ALPHA = 0.55f;	// 「スキップ」の案内の濃さ(映像の邪魔をしない)
+	// 開場の状態(BeginOpening で毎回作り直す)
+	float m_openTime    = 0.0f;		// 開場の経過(秒。最初の黒を含む)
+	float m_openWalked  = 0.0f;		// 道に沿って歩いた距離(m)
+	float m_openClip    = 0.0f;		// 歩く動作の時刻(秒)
+	float m_openYaw     = 0.0f;		// 矮人の体の向き(rad。atan2(x, z) の規約)
+	bool  m_openEnding  = false;	// 終わりの暗転を始めた
+	bool  m_openCrowed  = false;	// 鶏が鳴いた
+	bool  m_openStepAlt = false;	// 足音の 1 / 2 を交互に
+	// 歩く動作から測る値(LoadDwarf → MeasureWalkClip。モデル空間の単位)
+	float m_walkClipSpeed = 0.0f;	// 歩く速さ(モデル空間の単位/秒)。0 = 測れなかった → OPEN_FALLBACK_SPEED
+	float m_walkPlant[2]  = { -1.0f, -1.0f };	// 左右の足が地面に着く動作の時刻(秒)= 足音を鳴らす瞬間
+	static constexpr float OPEN_FALLBACK_SPEED = 1.0f;	// 動作が無い / 測れない時の歩く速さ(m/s)
+	bool  OpeningActive() const { return m_state == GAME_TITLE && m_introPhase == IntroPhase::Opening; }
+	void  BeginOpening();		// 真っ黒の瞬間: 開場を始める(夜明けへ、扉を閉じ、矮人を道の始めへ)
+	void  UpdateOpening(float tick);
+	void  EndOpening();			// 暗転してタイトルへ(自然に終わった / スキップ)
+	//--- 起動の札(Splash): 黒の上に1枚ずつ 淡入 → 止まる → 淡出 → 少し黒 → 次の札。決定/戻るでその札を淡出へ飛ばす
+	enum class SplashCard { Studio, Notice, Count };	// 工房のロゴ(倉鼠) / 注意(光の点滅・ヘッドホン)
+	static constexpr const char* SPLASH_LOGO_IMAGE = "Assets/Ui/Logo/studio_hamster.png";	// ChatGPT で作った倉鼠(CREDITS.txt)
+	static constexpr float SPLASH_FADE_SEC        = 0.7f;	// 札が淡入 / 淡出する時間(秒)
+	static constexpr float SPLASH_LOGO_HOLD_SEC   = 2.6f;	// ロゴが止まって見えている時間(秒)。途中で名前が「カン」と出る
+	// ロゴの札の名前(2026-12-18 ユーザー): 倉鼠が先に出て、一拍おいて名前が金床の音と一緒に出る
+	static constexpr const char* SPLASH_CREDIT_TEXT = "A  GAME  BY    SOU  SYUUHOU";
+	static constexpr float SPLASH_NAME_DELAY_SEC  = 0.5f;	// ロゴが出切ってから名前が出るまで(秒)
+	static constexpr float SPLASH_NAME_FADE_SEC   = 0.12f;	// 名前が出る速さ(秒)。音と同時に「パッ」と見える短さ
+	static constexpr float SPLASH_NAME_SE_VOLUME  = 0.8f;	// 名前と一緒に鳴る金床の音(SE_ANVIL1 = 実録音)
+	static constexpr float SPLASH_LOGO_CENTER_Y   = 0.45f;	// ロゴの中心(画面の高さの割合)。名前の分だけ上へ
+	static constexpr float SPLASH_NAME_Y          = 0.76f;	// 名前の中心(画面の高さの割合)
+	static constexpr float SPLASH_NAME_HEIGHT     = 0.034f;	// 名前の文字の高さ(画面の高さの割合)
+	bool  m_splashNameShown = false;	// 今の札で名前を出した(音を1回だけ鳴らす)
+	static constexpr float SPLASH_NOTICE_HOLD_SEC = 3.5f;	// 注意が止まって見えている時間(秒)= 3 行を読み切れる長さ
+	static constexpr float SPLASH_GAP_SEC         = 0.4f;	// 札と札の間の真っ黒(秒)
+	static constexpr float SPLASH_LOGO_HEIGHT     = 0.42f;	// ロゴの高さ(画面の高さに対する割合)
+	int   m_splashCard = 0;		// 今の札(SplashCard)
+	float m_splashTime = 0.0f;	// 今の札の経過(秒)
+	void  BeginSplash();		// 起動: 黒にして最初の札から(Init)
+	void  UpdateSplash(float tick);
+	float SplashHoldSec(int card) const;
+	float SplashAlpha() const;	// 今の札の濃さ(0..1)
+	float SplashNameAt() const;		// ロゴの札で名前が出る時刻(秒)
+	float SplashNameAlpha() const;	// 名前の濃さ(0..1)
+	void  DrawSplash();			// 今の札を描く(HUD.cpp)
+	void  StartPlayBgmCrossfade();	// ゲーム BGM を 0 から鳴らし、UpdateIntro のクロスフェードを始める
+	bool  DoorFrame(DirectX::XMVECTOR& center, DirectX::XMVECTOR& out);	// 閉じた扉の中心と、外への水平の向き
+	float DoorWidth();			// 扉の板の幅(m)= 外へ開く板が地面を掃く半径
+	float OpeningDoorFront();	// 扉の前の曲がり角(扉から外へ m)。板の範囲の外
+	bool  OpeningFrame(DirectX::XMVECTOR& origin, DirectX::XMVECTOR& side, DirectX::XMVECTOR& out);	// 開場の座標の原点と軸
+	int   OpeningPath(DirectX::XMVECTOR pts[3]);	// 矮人の道(歩き出す点 → 扉の前 → 家の中)。作れなければ 0
+	float OpeningWalkSpeed() const;	// 世界の歩く速さ(m/s)
+	DirectX::XMMATRIX OpeningDwarfWorld();
+	void  OpeningCamera(DirectX::XMFLOAT3& eye, DirectX::XMFLOAT3& look);
+	void  MeasureWalkClip();	// 歩く動作の歩幅 → 速さ、足が着く時刻を測る(一度だけ)
+	void  DrawOpeningHint();	// 「スキップ」の小さな案内
 	static constexpr float TITLE_BGM_VOLUME     = 0.40f;	// タイトル BGM の音量(淡出はここから 0 へ)
 	static constexpr float PLAY_BGM_VOLUME      = 0.45f;	// ゲーム中 BGM の音量
 	int   m_playBgm     = -1;	// 今鳴らしているゲーム中BGM(Audio::SoundId, -1 = まだ無し = Stop は何もしない)。BeginIntro が決め、止める所はこれを止める
@@ -1553,6 +1641,7 @@ private:
 	float m_fpRecoilTime = -1.0f; // Negative while outside the recoil clip.
 	Model* m_dwarf = nullptr;
 	float m_dwarfTime = 0.0f;				// 動作の時刻(秒。ループ)
+	static constexpr const char* DWARF_WALK_CLIP = "Walk";	// 開場の歩く動作(Mixamo "Walking", anim_walk.fbx)
 	float m_dwarfModelHeight = 0.0f;		// モデル空間の背丈(頭の先〜つま先の骨。LoadDwarf で測る)
 	float m_dwarfToeY = 0.0f;				// モデル空間のつま先の高さ(足を床に付ける)
 	float m_dwarfYaw = DirectX::XM_PI;		// モデルの正面のずれ(rad。F5 / forge_tuning.txt の dwarf)。この FBX は -Z が正面 = 半回転(2026-12-02 F5: 背中を向けていた)
@@ -2208,6 +2297,10 @@ private:
 	DirectX::XMFLOAT2 m_cutKick = { 0.0f, 0.0f };	// 当たった瞬間のカメラの振れ(画面の右 x / 上 y, rad)。すぐ戻る
 	float SwordLength();					// 鍔から切っ先までの長さ(m)
 	void  AvoidDummy(SwordPose& p);			// 構え/戻りの間、刃が藁人形に入る時は起こして避ける(運搬の UpdateCarryAvoid と同じ考え)
+	//    剣を持って歩く時の壁/道具のめり込み回避(2026-12-18 F5: 水槽に刃が刺さった)。運ぶ鉄と同じ 2D レイ(Collision2D)で
+	//    先端が当たらない起こし具合(0 = 下段のまま … 1 = 真上)を二分探索し、Damp で追う(m_carryAvoidLambda / Margin を共用)
+	float m_swordWallLift = 0.0f;
+	void  AvoidWalls(SwordPose& p, float tick);
 	void  DrawSwordTrail();					// 刀光(加算合成。不透明の後)+ 一番静かな瞬間の切っ先の光
 	// 手応え(2026-10-21 ユーザー:「速い=爽快ではない」。重さ=溜めと振りの対比+当たった時の反応)
 	float m_cutLean      = 0.0f;			// 体の入り: -1..1(構え=逆へ捻る / 振り=振りの方向へ乗る)。カメラが少し回り前へ出る
@@ -2233,6 +2326,10 @@ private:
 	void  DrawSeverBanner();				// 両断の札(HUD の上。終幕の黒帯の間も)
 	bool  SwordInHand() const;				// 柄を付けた剣を手に持っているか(歩いている時も工位でも)
 	bool  SwordAtStation() const;			// 藁人形の前で構えられる状態か(工位に立っている)
+	// 剣を持って歩いている = 運ぶ鉄と同じく「深度範囲を詰めて最後に描く」(DrawViewmodel)= 壁や道具にめり込んで見えない(2026-12-18 F5)。
+	//   藁人形の前では普通に描く(刃が藁人形に入って斬れる所が見える様に)
+	bool  SwordAsViewmodel() const { return SwordInHand() && !SwordAtStation() && !SequencePlaying(); }
+	void  DrawSwordHilt();					// 剣の柄(刃の行列に合わせる。DrawTestCut / 歩く時は DrawViewmodel)
 	DirectX::XMMATRIX SwordRotation() const;	// 手に持った剣の回転(WeaponRot が使う)
 	DirectX::XMFLOAT3 SwordCenter();			// 手に持った剣の箱の中心(WorkAnchor が使う)
 	int   SwordTipSign();					// 切っ先の側(m_swordTipSign を必要なら調べる)

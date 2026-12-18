@@ -995,6 +995,52 @@ void SceneForge::AvoidDummy(SwordPose& p)
     }
 }
 
+//--- Walking with the sword: if the tip would go into a wall / tool, lift the blade toward upright until it is clear.
+//    Same as the carried iron (Carry.cpp UpdateCarryAvoid): one 2D ray along the blade's horizontal direction
+//    (Collision2D = the walking collision), then a binary search for the smallest lift whose tip stays short of the hit.
+//    Lifting only shortens the reach (monotonic), so the binary search is valid. Smoothed with Damp (no snapping).
+void SceneForge::AvoidWalls(SwordPose& p, float tick)
+{
+    const XMVECTOR start = XMLoadFloat3(&p.dir);
+    float target = 0.0f;
+    XMVECTOR E, F, R, U;
+    const float HORIZONTAL_EPS = 1e-4f;
+    const float lenH = sqrtf(p.dir.x * p.dir.x + p.dir.z * p.dir.z);
+    if (!SwordAtStation() && CameraBasis(E, F, R, U) && lenH > HORIZONTAL_EPS)
+    {
+        const XMFLOAT2 dirH(p.dir.x / lenH, p.dir.z / lenH);
+        XMFLOAT3 e; XMStoreFloat3(&e, E);
+        const XMVECTOR guard = XMLoadFloat3(&p.guard);
+        const float bladeLen = SwordLength();
+        auto reach = [&](float lift) {   // how far ahead of the eye (along dirH) the tip reaches at this lift
+            XMFLOAT3 tip; XMStoreFloat3(&tip, guard + XMVector3Normalize(XMVectorLerp(start, U, lift)) * bladeLen);
+            return (tip.x - e.x) * dirH.x + (tip.z - e.z) * dirH.y;
+        };
+        const float reach0 = reach(0.0f);
+        const float free = Collision2D::RayCast(m_collision, XMFLOAT2(e.x, e.z), dirH, reach0 + m_carryAvoidMargin);
+        const float limit = free - m_carryAvoidMargin;
+        if (reach0 > limit)
+        {
+            const float FULL_LIFT = 1.0f;   // blade straight up
+            float lo = 0.0f, hi = FULL_LIFT;
+            if (reach(hi) > limit) lo = hi;   // even upright it touches (pressed against the wall): give up at upright
+            else
+                for (int i = 0; i < CARRY_AVOID_ITERATIONS; ++i)
+                {
+                    const float mid = 0.5f * (lo + hi);
+                    if (reach(mid) > limit) lo = mid; else hi = mid;
+                }
+            target = hi;
+        }
+    }
+    m_swordWallLift = Lerp::Damp(m_swordWallLift, target, m_carryAvoidLambda, tick);
+    const float NO_LIFT = 1e-4f;
+    if (m_swordWallLift < NO_LIFT) return;
+    const XMVECTOR d = XMVector3Normalize(XMVectorLerp(start, U, m_swordWallLift));
+    XMStoreFloat3(&p.dir, d);
+    XMStoreFloat3(&p.edge, Orthonormal(XMLoadFloat3(&p.edge), d));
+}
+
 namespace
 {
     float Clamp01(float t) { return fminf(fmaxf(t, 0.0f), 1.0f); }
@@ -1072,7 +1118,7 @@ void SceneForge::UpdateTestCutStation(float tick, bool inputOn)
         m_cutSide = Lerp::Damp(m_cutSide, 0.0f, CUT_SIDE_RETURN_LAMBDA, tick);   // not focusing: the body stands in the middle
         // F6 open + "show the wind-up": hold the sword in the wind-up pose so it can be tuned (input is frozen there)
         m_swordPose = (m_swordPanelOpen && m_previewWind) ? WindPose() : LowGuardPose();
-        if (!(m_swordPanelOpen && m_previewWind)) AvoidDummy(m_swordPose);
+        if (!(m_swordPanelOpen && m_previewWind)) { AvoidDummy(m_swordPose); AvoidWalls(m_swordPose, tick); }
         if (canInput && InputActions::Pressed(Action::Use))
         {
             m_raiseTime = 0.0f;
@@ -1574,8 +1620,14 @@ void SceneForge::DrawTestCut()
         if (m_showCutDebug) t.DrawDebug(cam);
     }
 
-    // The hilt: fitted when the blade reached the dummy (m_workAt == TestCut), wherever the blade is;
-    // on the result screen the fitted sword lies on the anvil (m_resultHilt).
+    if (!SwordAsViewmodel()) DrawSwordHilt();   // walking with the sword: drawn with the blade in DrawViewmodel (Carry.cpp)
+}
+
+//--- The hilt: fitted when the blade reached the dummy (m_workAt == TestCut), wherever the blade is;
+//    on the result screen the fitted sword lies on the anvil (m_resultHilt).
+void SceneForge::DrawSwordHilt()
+{
+    CameraBase* cam = GetObj<CameraBase>("Camera");
     const bool fitted = (m_workAt == Station::TestCut) || (m_state == GAME_RESULT && m_resultHilt);
     if (!cam || !m_wpOk || !fitted || m_carrying) return;
     if (!m_hiltMetal) BuildHilt();

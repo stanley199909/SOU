@@ -19,6 +19,7 @@ namespace
 {
 	const char* const DWARF_MODEL_PATH = "Assets/Model/Dwarf/anim_title_hammer.fbx";
 	const char* const DWARF_VICTORY_PATH = "Assets/Model/Dwarf/anim_victory_idle.fbx";	// Mixamo "Victory Idle"(結算: 剣の展示の横でずっと)
+	const char* const DWARF_WALK_PATH = "Assets/Model/Dwarf/anim_walk.fbx";	// Mixamo "Walking"(開場: 外から裏口へ歩く。2026-12-18)
 	const char* const DWARF_OBJ_KEY    = "Dwarf";
 	const char* const DWARF_REST_CLIP  = "";			// FBX 自身の動作の最初 = 立った姿勢(背丈を測る)
 	const char* const DWARF_VICTORY_CLIP = "Victory";
@@ -48,7 +49,9 @@ void SceneForge::LoadDwarf()
 		const bool KEEP_BONES  = false;	// simple モード(全ノード焼き込み)だと骨が消える
 		if (!m_dwarf->Load(DWARF_MODEL_PATH, 1.0f, LEFT_HANDED, KEEP_BONES)) { m_dwarf = nullptr; return; }
 		m_dwarf->LoadAnimation(DWARF_VICTORY_PATH, DWARF_VICTORY_CLIP, LEFT_HANDED);
+		m_dwarf->LoadAnimation(DWARF_WALK_PATH, DWARF_WALK_CLIP, LEFT_HANDED);
 	}
+	MeasureWalkClip();	// 歩く速さと足音の時刻(Opening.cpp)。下の背丈の測りが最後に立った姿勢へ戻す
 	// 立った姿勢で背丈とつま先の高さを測る(モデル空間)
 	m_dwarf->UpdateAnimation(DWARF_REST_CLIP, 0.0f);
 	XMMATRIX head, toeL, toeR;
@@ -132,6 +135,7 @@ namespace
 XMMATRIX SceneForge::DwarfWorld()
 {
 	if (m_state == GAME_RESULT) return DwarfResultWorld();
+	if (OpeningActive()) return OpeningDwarfWorld();	// 開場: 外の道を歩いている(Opening.cpp)
 	const XMFLOAT3 hit = HammerStrikePoint();
 	const XMVECTOR anchor = XMLoadFloat3(&hit);
 	const float scale = DwarfScale();
@@ -479,6 +483,14 @@ void SceneForge::UpdateDwarf(float tick)
 		XMVECTOR eye, look;
 		ResultFarShot(eye, look);
 		DwarfLookAtCamera(eye);
+		return;
+	}
+	if (OpeningActive() && m_dwarf)
+	{
+		// 開場: 歩く動作(回転だけ借りる = 矮人の体格のまま。腰の前進は道の上の位置が受け持つ)。鎚は手の插座にそのまま付く
+		const bool ROTATION_ONLY = true;
+		m_dwarf->UpdateAnimation(DWARF_WALK_CLIP, m_openClip, ROTATION_ONLY);
+		m_titleGripValid = false;	// 金床の握り直し(TurnTitleGrip)は使わない
 		return;
 	}
 	if (m_state == GAME_TITLE && m_dwarf)

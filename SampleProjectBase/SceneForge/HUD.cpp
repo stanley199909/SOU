@@ -892,6 +892,55 @@ void SceneForge::DrawTitleUI()
 	DrawTitleTimeOfDay(alpha);
 }
 
+//--- 起動の札(Opening.cpp UpdateSplash)。黒の上に、工房のロゴ(倉鼠の絵だけ。文字は付けない = ユーザー 2026-12-18)
+//    または注意(光の点滅・体調・ヘッドホン)を、今の濃さ(SplashAlpha)で描く。
+void SceneForge::DrawSplash()
+{
+	const float a = SplashAlpha();
+	if (a <= 0.0f) return;
+	const ImVec2 disp = ImGui::GetIO().DisplaySize;
+	if (m_splashCard == (int)SplashCard::Studio)
+	{
+		std::shared_ptr<Texture> tex = TextureCache::Get(SPLASH_LOGO_IMAGE);
+		if (tex && tex->GetResource())
+		{
+			const float h = disp.y * SPLASH_LOGO_HEIGHT;	// 正方形の絵 = 幅も同じ
+			const ImVec2 p0((disp.x - h) * 0.5f, disp.y * SPLASH_LOGO_CENTER_Y - h * 0.5f);
+			HudDrawList()->AddImage((ImTextureID)tex->GetResource(), p0, ImVec2(p0.x + h, p0.y + h),
+			                        ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * a)));
+		}
+		// 名前(倉鼠の下)。英文の本文フォント、タイトルの副題と同じ明るい羊皮紙の色
+		const float na = SplashNameAlpha();
+		if (na > 0.0f)
+		{
+			const int NAME_R = 230, NAME_G = 215, NAME_B = 195;	// タイトルの副題(DrawTitleUI)と同じ色
+			ImFont* body = DebugUI::FontBody() ? DebugUI::FontBody() : ImGui::GetFont();
+			CenterText(SPLASH_CREDIT_TEXT, SPLASH_NAME_Y, disp.y * SPLASH_NAME_HEIGHT / body->FontSize,
+			           IM_COL32(NAME_R, NAME_G, NAME_B, (int)(255 * na)), body, false);
+		}
+		return;
+	}
+	// 注意: 見出し + 2 行 + 少し空けて ヘッドホン。文字は控えめな羊皮紙の色(真っ白だと黒の上で眩しい)
+	const float TITLE_Y = 0.36f, LINE1_Y = 0.47f, LINE2_Y = 0.53f, PHONES_Y = 0.64f;	// 画面の高さの割合
+	const float TITLE_SCALE = 1.15f, BODY_SCALE = 0.85f;								// FontJP の実寸に対する倍率
+	const int   INK_R = 236, INK_G = 226, INK_B = 206;									// 羊皮紙の明るい色
+	const ImU32 col = IM_COL32(INK_R, INK_G, INK_B, (int)(255 * a));
+	ImFont* jp = DebugUI::FontJP();
+	CenterText((const char*)u8"光の点滅について", TITLE_Y, TITLE_SCALE, col, jp, false);
+	CenterText((const char*)u8"本作には、光の点滅や画面の揺れを含む演出があります。", LINE1_Y, BODY_SCALE, col, jp, false);
+	CenterText((const char*)u8"気分が悪くなったときは、すぐにプレイを中止してください。", LINE2_Y, BODY_SCALE, col, jp, false);
+	CenterText((const char*)u8"ヘッドホンでのプレイをおすすめします。", PHONES_Y, BODY_SCALE, col, jp, false);
+}
+
+//--- 開場の「[ボタンの絵] SKIP」(画面の下に小さく)。最初の黒幕が明け切ってから = 押して効く時だけ出す(Opening.cpp)
+void SceneForge::DrawOpeningHint()
+{
+	if (m_fade.IsBusy() || m_openEnding) return;
+	const float HINT_Y = 0.94f, HINT_SCALE = 0.75f;	// 画面の高さの割合 / 文字の大きさ(PRESS TO START より控えめ)
+	CenterTextWithIcons("", Action::Confirm, "  SKIP", HINT_Y, HINT_SCALE,
+	                    IM_COL32(255, 255, 255, (int)(255 * OPEN_SKIP_HINT_ALPHA)), DebugUI::FontBody());
+}
+
 const char* SceneForge::TimeOfDayName(int idx) const
 {
 	static const char* NAMES[TIME_OF_DAY_COUNT] = { (const char*)u8"時間が流れる", (const char*)u8"朝", (const char*)u8"昼", (const char*)u8"夕方", (const char*)u8"夜" };
@@ -2783,6 +2832,9 @@ void SceneForge::DrawUI()
 	case GAME_TITLE:
 		if (m_titleShotBlack > 0.0f)	// 鏡頭の切り替えの黒(Title.cpp UpdateTitleShot)。場面だけ暗くし、メニューやロゴはこの上に描く
 			HudDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, IM_COL32(0, 0, 0, (int)(255.0f * fminf(m_titleShotBlack, 1.0f))));
+		if (m_introPhase == IntroPhase::Splash) { DrawSplash(); break; }	// 起動の札(ロゴ / 注意)。黒は上の m_titleShotBlack
+		// 開場(Opening.cpp)の間はロゴもメニューも出さない。出すのは小さな「スキップ」の案内だけ(撮影モードでは消す)
+		if (m_introPhase == IntroPhase::Opening) { if (m_shotMode == ShotMode::Normal) DrawOpeningHint(); break; }
 		// 撮影モードではロゴと「PRESS START」を隠す(メニューを開いている時は操作に要るので出す)
 		if (m_shotMode == ShotMode::Normal || TitleMenuOpen()) DrawTitleUI();
 		break;
@@ -3088,6 +3140,44 @@ void SceneForge::DrawFeelPanel()
 	ImGui::SameLine();
 	ImGui::Checkbox((const char*)u8"この鏡頭だけ繰り返す", &m_titleShotHold);
 	ImGui::SliderFloat2((const char*)u8"結算: 画面の位置", m_dwarfResultScreen, 0.0f, 1.0f, "%.2f");	// 足元を置く画面の点(左上 0,0)
+
+	// --- 開場(Opening.cpp)。値は裏口の扉からの 横(外から扉を見て右)・上・外(m) ---
+	ImGui::SeparatorText((const char*)u8"開場（扉から 横・上・外 m）");
+	ImGui::Checkbox((const char*)u8"起動時にロゴと開場を流す（切ると次の起動から直接タイトル）", &m_openingOn);
+	// 調整用: 起動し直さずにロゴから流し直す(タイトルで何もしていない時だけ。タイトル BGM は開場の終わりで鳴らし直す)
+	if (m_state == GAME_TITLE && m_introPhase == IntroPhase::None && !m_fade.IsBusy()
+	 && ImGui::Button((const char*)u8"ロゴから流し直す"))
+	{
+		Audio::Stop(Audio::BGM_TITLE);
+		BeginSplash();
+	}
+	{
+		static const char* const OPEN_SHOT_NAME[OPENING_SHOTS] = {
+			(const char*)u8"1: 遠景（家と歩いて来る矮人）",
+			(const char*)u8"2: 扉の横から矮人を追う" };
+		ImGui::Combo((const char*)u8"調整する開場の鏡頭", &m_openShotEdit, OPEN_SHOT_NAME, OPENING_SHOTS);
+		OpeningShot& os = m_openShots[m_openShotEdit];
+		const float OPEN_RANGE_M = 15.0f;	// スライダの範囲(±m)。遠景は家から離れる
+		ImGui::SliderFloat3((const char*)u8"開場 カメラ 始め", os.eye0, -OPEN_RANGE_M, OPEN_RANGE_M, "%.2f");
+		ImGui::SliderFloat3((const char*)u8"開場 カメラ 終わり", os.eye1, -OPEN_RANGE_M, OPEN_RANGE_M, "%.2f");
+		ImGui::Checkbox((const char*)u8"矮人を見る", &os.lookDwarf);
+		if (!os.lookDwarf)
+		{
+			ImGui::SliderFloat3((const char*)u8"開場 見る所 始め", os.look0, -OPEN_RANGE_M, OPEN_RANGE_M, "%.2f");
+			ImGui::SliderFloat3((const char*)u8"開場 見る所 終わり", os.look1, -OPEN_RANGE_M, OPEN_RANGE_M, "%.2f");
+		}
+		ImGui::SliderFloat((const char*)u8"開場 鏡頭の長さ", &os.sec, 1.0f, 20.0f, "%.1f s");
+		ImGui::SliderFloat2((const char*)u8"歩き出す点（外・横）", m_openStart, -OPEN_RANGE_M, OPEN_RANGE_M, "%.2f m");
+		ImGui::SliderFloat((const char*)u8"扉の前（外へ）", &m_openDoorFront, 0.3f, 3.0f, "%.2f m");
+		ImGui::SliderFloat((const char*)u8"入ってから歩く（中へ）", &m_openInside, 0.5f, 5.0f, "%.2f m");
+		ImGui::SliderFloat((const char*)u8"歩く速さの倍率", &m_openSpeedScale, 0.5f, 2.0f, "%.2fx");
+		ImGui::Text((const char*)u8"歩く速さ %.2f m/s（動作の歩幅から）", OpeningWalkSpeed());
+		ImGui::SliderFloat((const char*)u8"最初の黒", &m_openBlackSec, 0.5f, 5.0f, "%.1f s");
+		ImGui::SliderFloat((const char*)u8"明ける時間", &m_openFadeInSec, 0.5f, 5.0f, "%.1f s");
+		ImGui::SliderFloat((const char*)u8"鶏が鳴くまで", &m_openCrowAt, 0.0f, 3.0f, "%.1f s");
+		ImGui::SliderFloat((const char*)u8"終わりの黒", &m_openEndFadeSec, 0.3f, 3.0f, "%.1f s");
+		ImGui::SliderFloat((const char*)u8"開場の時刻（0 = 日の出）", &m_openSunTime, 0.0f, 0.25f, "%.3f");
+	}
 
 	// --- ハンマー(ばね-ダンパ = 打った後の跳ね返り) ---
 	ImGui::SeparatorText((const char*)u8"ハンマー（ばね-ダンパ）");

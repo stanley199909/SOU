@@ -227,6 +227,7 @@
     <ClCompile Include="SceneForge\InteractiveGrass.cpp" />
     <ClCompile Include="SceneForge\Dwarf.cpp" />
     <ClCompile Include="SceneForge\Title.cpp" />
+    <ClCompile Include="SceneForge\Opening.cpp" />
     <ClCompile Include="SceneForge\Carry.cpp" />
     <ClCompile Include="SceneForge\Sequence.cpp" />
     <ClCompile Include="Scenes\SceneParticleLab.cpp" />

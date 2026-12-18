@@ -24,7 +24,7 @@ namespace AimSystem
 	}
 
 	float SegCoordLocal(const XMFLOAT3& lpos, const XMFLOAT3& lmin, const XMFLOAT3& lmax, int nseg)
-	{
+	{	
 		int   a  = LongAxis(lmin, lmax);
 		float mn = AxisOf(lmin, a);
 		float mx = AxisOf(lmax, a);

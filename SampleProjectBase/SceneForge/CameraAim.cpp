@@ -271,19 +271,8 @@ bool SceneForge::PlanDoorRoute()
 	const XMFLOAT3& e = m_transFromEye;
 	if (!ReflectionProbe::RoomBox(rmn, rmx)) return false;
 	if (e.x < rmn.x || e.x > rmx.x || e.z < rmn.z || e.z > rmx.z) return false;	// もう外にいる: いつもの円弧で回り込む
-	Model* door = GetObj<Model>(CottageDoor::DOOR_KEY);
-	Prop*  house = GetProp(CottageDoor::HOUSE_KEY);
-	XMFLOAT3 hmn, hmx;
-	if (!door || !house || !PropWorldBox(*house, hmn, hmx)) return false;
-	XMFLOAT3 lmn, lmx;
-	door->GetLocalAABB(lmn, lmx);
-	const XMMATRIX closed = CottageDoor::HingeMatrix(m_doorHinge, 0.0f) * PropWorld(*house);
-	const XMVECTOR c = XMVector3TransformCoord(XMVectorSet((lmn.x + lmx.x) * 0.5f, (lmn.y + lmx.y) * 0.5f, (lmn.z + lmx.z) * 0.5f, 1.0f), closed);
-	const bool thinX = (lmx.x - lmn.x) < (lmx.z - lmn.z);	// 扉の板は壁の法線の向きに薄い
-	XMVECTOR out = XMVector3TransformNormal(thinX ? XMVectorSet(1, 0, 0, 0) : XMVectorSet(0, 0, 1, 0), closed);
-	out = XMVector3Normalize(XMVectorSetY(out, 0.0f));
-	const XMVECTOR houseC = XMVectorSet((hmn.x + hmx.x) * 0.5f, 0.0f, (hmn.z + hmx.z) * 0.5f, 0.0f);
-	if (XMVectorGetX(XMVector3Dot(out, XMVectorSubtract(XMVectorSetY(c, 0.0f), houseC))) < 0.0f) out = XMVectorNegate(out);	// 家の中心から離れる向き = 外
+	XMVECTOR c, out;
+	if (!DoorFrame(c, out)) return false;	// 閉じた扉の中心と外への向き(開場と共用。Opening.cpp)
 	const float eyeY = m_walkFloorY + m_walkEyeH;
 	// 扉を見る点は目の高さ(水平に見る)。扉の箱の中心を見ると、扉の上の方を見上げた(2026-11-10 F5)
 	XMStoreFloat3(&m_routeDoor, XMVectorSetY(c, m_walkFloorY + m_walkEyeH));
@@ -1087,6 +1076,15 @@ void SceneForge::SaveTuning()
 	fprintf(fp, "titleshotfade %.5f\n", m_titleShotFade);	// 鏡頭の切り替えで黒くなる時間(秒)
 	fprintf(fp, "introfade %.5f\n", m_introFadeSec);	// 開始・終了の過場で黒くなる時間(秒)
 	fprintf(fp, "dwarfresult %.5f %.5f\n", m_dwarfResultScreen[0], m_dwarfResultScreen[1]);	// 結算の矮人: 足元を置く画面の位置(x, y)
+	fprintf(fp, "opening %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", m_openingOn ? 1 : 0, m_openStart[0], m_openStart[1],
+	        m_openDoorFront, m_openInside, m_openSpeedScale, m_openBlackSec, m_openFadeInSec, m_openCrowAt, m_openEndFadeSec, m_openSunTime);	// 開場(2026-12-18): 流すか / 歩き出す点(外・横 m) / 扉の前 / 中へ / 速さの倍率 / 黒 / 明ける / 鶏 / 終わりの黒(秒) / 時刻
+	for (int i = 0; i < OPENING_SHOTS; ++i)	// 開場の鏡頭: カメラ始め/終わり, 見る所始め/終わり(横・上・外 m), 長さ(秒), 矮人を見るか
+	{
+		const OpeningShot& s = m_openShots[i];
+		fprintf(fp, "openshot %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d\n", i,
+			s.eye0[0], s.eye0[1], s.eye0[2], s.eye1[0], s.eye1[1], s.eye1[2],
+			s.look0[0], s.look0[1], s.look0[2], s.look1[0], s.look1[1], s.look1[2], s.sec, s.lookDwarf ? 1 : 0);
+	}
 	fprintf(fp, "cutfocus %.5f\n", m_focusTimeScale);	// 試し切りで集中している間の世界の速さ
 	fprintf(fp, "cutsway %.5f %.5f\n", m_cutParams.sway.stiffness, m_cutParams.sway.damping);	// 藁人形の揺れ(ばね k, 減衰 c)
 	fprintf(fp, "swordhold %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", m_holdHand.x, m_holdHand.y, m_holdHand.z,
@@ -1300,6 +1298,25 @@ void SceneForge::LoadTuning()
 				TitleShot& s = m_titleShots[i];
 				for (int k = 0; k < 3; ++k) { s.eye0[k] = f[k]; s.eye1[k] = f[3 + k]; s.look0[k] = f[6 + k]; s.look1[k] = f[9 + k]; }
 				s.sec = f[12];
+			}
+		}
+		else if (strcmp(key, "opening") == 0)
+		{
+			int on = 1;
+			if (sscanf_s(v, "%d %f %f %f %f %f %f %f %f %f %f", &on, &m_openStart[0], &m_openStart[1], &m_openDoorFront, &m_openInside,
+			             &m_openSpeedScale, &m_openBlackSec, &m_openFadeInSec, &m_openCrowAt, &m_openEndFadeSec, &m_openSunTime) >= 1)
+				m_openingOn = (on != 0);
+		}
+		else if (strcmp(key, "openshot") == 0)
+		{
+			int i, look; float f[13];
+			if (sscanf_s(v, "%d %f %f %f %f %f %f %f %f %f %f %f %f %f %d", &i, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6],
+			             &f[7], &f[8], &f[9], &f[10], &f[11], &f[12], &look) == 15 && i >= 0 && i < OPENING_SHOTS)
+			{
+				OpeningShot& s = m_openShots[i];
+				for (int k = 0; k < 3; ++k) { s.eye0[k] = f[k]; s.eye1[k] = f[3 + k]; s.look0[k] = f[6 + k]; s.look1[k] = f[9 + k]; }
+				s.sec = f[12];
+				s.lookDwarf = (look != 0);
 			}
 		}
 		else if (strcmp(key, "titleshotfade") == 0) sscanf_s(v, "%f", &m_titleShotFade);

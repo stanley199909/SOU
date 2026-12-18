@@ -100,7 +100,8 @@ void SceneForge::UpdateViewmodelSway(float tick)
 //    この後の火花なども普通に前後判定される。
 void SceneForge::DrawViewmodel()
 {
-	if (!m_carrying || m_state != GAME_PLAY) return;
+	const bool sword = SwordAsViewmodel();	// 剣を持って歩いている(火钳は無い)
+	if ((!m_carrying && !sword) || m_state != GAME_PLAY) return;
 	if (SequencePlaying()) return;	// 置く拍子表の再生中: 鉄は Draw の通常パス、火钳は DrawCarry が描く
 	ID3D11DeviceContext* ctx = GetContext();
 	UINT n = 1; D3D11_VIEWPORT old; ctx->RSGetViewports(&n, &old);
@@ -108,6 +109,13 @@ void SceneForge::DrawViewmodel()
 	vp.MinDepth = 0.0f;
 	vp.MaxDepth = VIEWMODEL_DEPTH_RANGE;
 	ctx->RSSetViewports(1, &vp);
+	if (sword)
+	{
+		if (m_wpOk) DrawWeapon(); else Draw3DBillet();	// 剣(位置/向きは m_swordPose。TestCut.cpp)
+		DrawSwordHilt();								// 柄も同じ深度範囲で(刃だけ手前だと柄が壁に入る)
+		ctx->RSSetViewports(1, &old);
+		return;
+	}
 
 	if (m_wpOk) DrawWeapon(); else Draw3DBillet();	// 鉄(位置/向きは WorkAnchor→HeldPoint)
 
